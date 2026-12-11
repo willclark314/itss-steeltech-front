@@ -298,7 +298,7 @@ onMounted(() => {
     <el-dialog
       v-model="dialogVisible"
       :title="dialogTitle"
-      width="420px"
+      width="720px"
       destroy-on-close
       append-to-body
     >
@@ -378,13 +378,14 @@ onMounted(() => {
           </el-select>
         </el-form-item>
 
-        <el-form-item label="描述">
+        <el-form-item label="描述" class="my-temp-task-dialog__desc">
           <el-input
             v-model="form.description"
             type="textarea"
-            :rows="3"
-            maxlength="500"
+            :rows="12"
+            maxlength="2000"
             show-word-limit
+            resize="vertical"
             placeholder="任务描述（可选）"
           />
         </el-form-item>
@@ -511,6 +512,11 @@ onMounted(() => {
   font-size: 11px;
   line-height: 1.2;
   color: var(--el-text-color-secondary);
+}
+
+.my-temp-task-dialog__desc :deep(.el-textarea__inner) {
+  min-height: 240px;
+  line-height: 1.5;
 }
 
 .my-temp-task-dialog__footer {

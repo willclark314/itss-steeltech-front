@@ -336,6 +336,16 @@ onMounted(() => { loadTrainings(); loadPersonnel() })
             <span style="font-size: 13px">{{ row.itemSeq }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="年度" width="90" align="center">
+          <template #default="{ row }">
+            {{ row.trainingYear ? `${row.trainingYear}年` : '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="月份" width="80" align="center">
+          <template #default="{ row }">
+            {{ row.trainingMonth ? `${Number(row.trainingMonth)}月` : '-' }}
+          </template>
+        </el-table-column>
         <el-table-column label="分类" width="100" align="center">
           <template #default="{ row }">
             <el-tag

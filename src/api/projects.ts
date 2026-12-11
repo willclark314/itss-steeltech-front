@@ -1,7 +1,15 @@
 import { request } from './request'
 import { ProjectForm } from '@/models/biz/project'
-import type { DetailWorkflowEditForm, ProjectNatureCode, ProjectRecord, ProjectStatus } from '@/models/biz/project'
+import type {
+  DetailWorkflowEditForm,
+  ProjectNatureCode,
+  ProjectRecord,
+  ProjectRemarkImage,
+  ProjectStatus,
+} from '@/models/biz/project'
 import type { DesignWorkflowEditForm } from '@/models/biz/project/DesignWorkflowForm'
+import type { FloorDeckLayoutWorkflowEditForm } from '@/models/biz/project/FloorDeckLayoutWorkflowForm'
+import type { TileLayoutWorkflowEditForm } from '@/models/biz/project/TileLayoutWorkflowForm'
 
 export interface ProjectQuery {
   keyword?: string
@@ -48,6 +56,7 @@ export interface CreateProjectPayload {
   drawingIssueYearMonth?: string
   structureType?: string
   estimatedWeightTons?: number | null
+  remark?: string
 }
 
 export interface UpdateProjectPayload {
@@ -57,6 +66,8 @@ export interface UpdateProjectPayload {
   status?: ProjectStatus
   designCompleted?: boolean
   detailCompleted?: boolean
+  tileLayoutCompleted?: boolean
+  floorDeckLayoutCompleted?: boolean
   natures?: ProjectNatureCode[]
   tagIds?: string[]
   assignedPersonnelIds?: string[]
@@ -72,10 +83,17 @@ export interface UpdateProjectPayload {
   drawingIssueYearMonth?: string
   structureType?: string
   estimatedWeightTons?: number | null
+  remark?: string
 }
 
 export type CopyProjectPayload = UpdateProjectPayload & {
   clearActualDates?: boolean
+}
+
+export interface RemarkImageUploadItem {
+  fileName: string
+  content: string
+  mimeType: string
 }
 
 export interface SplitProjectResult {
@@ -90,6 +108,8 @@ function normalizeProjectRecord(record: ProjectRecord): ProjectRecord {
     baseProjectNo,
     relatedProjects: record.relatedProjects || [],
     tags: record.tags || [],
+    remark: record.remark || '',
+    remarkImages: record.remarkImages || [],
   })
 }
 
@@ -166,6 +186,42 @@ export function updateProject(projectNo: string, payload: UpdateProjectPayload) 
   }).then(normalizeProjectRecord)
 }
 
+export function uploadProjectRemarkImages(projectNo: string, files: RemarkImageUploadItem[]) {
+  return request<{ images: ProjectRemarkImage[] }>(
+    `/projects/${encodeURIComponent(projectNo)}/remark-images`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ files }),
+    },
+  )
+}
+
+export function deleteProjectRemarkImage(projectNo: string, imageId: string) {
+  return request<{ ok: boolean }>(
+    `/projects/${encodeURIComponent(projectNo)}/remark-images/${encodeURIComponent(imageId)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+}
+
+export function readRemarkImageAsBase64(
+  file: File,
+): Promise<{ content: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const dataUrl = reader.result as string
+      const commaIndex = dataUrl.indexOf(',')
+      const mimeType = dataUrl.substring(5, commaIndex).replace(';base64', '')
+      const content = dataUrl.substring(commaIndex + 1)
+      resolve({ content, mimeType })
+    }
+    reader.onerror = () => reject(new Error('文件读取失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
 export function deleteProject(projectNo: string) {
   return request<{ ok: boolean }>(`/projects/${encodeURIComponent(projectNo)}`, {
     method: 'DELETE',
@@ -184,6 +240,29 @@ export function saveDesignWorkflow(projectNo: string, payload: DesignWorkflowEdi
     method: 'PUT',
     body: JSON.stringify(payload),
   }).then(normalizeProjectRecord)
+}
+
+export function saveTileLayoutWorkflow(projectNo: string, payload: TileLayoutWorkflowEditForm) {
+  return request<ProjectRecord>(
+    `/projects/${encodeURIComponent(projectNo)}/tile-layout-workflow`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  ).then(normalizeProjectRecord)
+}
+
+export function saveFloorDeckLayoutWorkflow(
+  projectNo: string,
+  payload: FloorDeckLayoutWorkflowEditForm,
+) {
+  return request<ProjectRecord>(
+    `/projects/${encodeURIComponent(projectNo)}/floor-deck-layout-workflow`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  ).then(normalizeProjectRecord)
 }
 
 export function saveModelWeight(projectNo: string, modelWeightTons: number | null) {

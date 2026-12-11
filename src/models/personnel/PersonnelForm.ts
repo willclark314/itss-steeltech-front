@@ -48,6 +48,11 @@ export interface PersonnelRecordGroup {
 
 export type PersonnelGroupBy = '' | 'team' | 'nationality' | 'dormitory'
 
+/** 列表模式下非离职人员的分组 key */
+export const PERSONNEL_ACTIVE_LIST_GROUP_KEY = '__active__'
+/** 离职人员独立分组 key（始终置底） */
+export const PERSONNEL_INACTIVE_GROUP_KEY = '__inactive__'
+
 export type PersonnelDormitoryZone = 'B' | 'N' | 'other'
 
 export type PersonnelFormData = PersonnelRecord
@@ -60,6 +65,7 @@ export class PersonnelForm {
   static readonly TEAM_WORKSHOP_MAP: Record<string, string> = {
     设计组: PersonnelForm.WORKSHOP,
     细化组: PersonnelForm.WORKSHOP,
+    其他: PersonnelForm.WORKSHOP,
     开发组: PersonnelForm.WORKSHOP_DEV,
   }
 
@@ -84,6 +90,7 @@ export class PersonnelForm {
   static readonly TEAM_OPTIONS = [
     { label: '设计组', value: '设计组' },
     { label: '细化组', value: '细化组' },
+    { label: '其他', value: '其他' },
     { label: '开发组', value: '开发组' },
   ] as const
 
@@ -108,6 +115,13 @@ export class PersonnelForm {
     { label: '按国籍', value: 'nationality' as PersonnelGroupBy },
     { label: '按宿舍', value: 'dormitory' as PersonnelGroupBy },
   ] as const
+
+  static readonly ACTIVE_LIST_GROUP_KEY = PERSONNEL_ACTIVE_LIST_GROUP_KEY
+  static readonly INACTIVE_GROUP_KEY = PERSONNEL_INACTIVE_GROUP_KEY
+
+  static isInactiveGroup(key = '') {
+    return key === PersonnelForm.INACTIVE_GROUP_KEY
+  }
 
   static readonly B_BUILDINGS = ['B3', 'B4', 'B5', 'B7'] as const
   static readonly N_BUILDINGS = [
@@ -194,7 +208,7 @@ export class PersonnelForm {
   static sample(
     id: string,
     name: string,
-    team: '设计组' | '细化组' | '开发组',
+    team: '设计组' | '细化组' | '其他' | '开发组',
     overrides: Partial<PersonnelRecord> = {},
   ): PersonnelRecord {
     const index = Number(id.replace('PER', ''))
@@ -301,30 +315,55 @@ export class PersonnelForm {
     records: PersonnelRecord[],
     groupBy: PersonnelGroupBy,
   ): PersonnelRecordGroup[] {
-    if (!groupBy) return []
+    const inactiveMembers = records
+      .filter((record) => record.status === PersonnelForm.STATUS.INACTIVE)
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+    const activeMembers = records.filter(
+      (record) => record.status !== PersonnelForm.STATUS.INACTIVE,
+    )
 
-    if (groupBy === 'team') {
-      return PersonnelForm.groupByField(
-        records,
+    let groups: PersonnelRecordGroup[] = []
+
+    if (!groupBy) {
+      if (activeMembers.length) {
+        groups = [
+          {
+            key: PersonnelForm.ACTIVE_LIST_GROUP_KEY,
+            label: '在职人员',
+            members: activeMembers,
+          },
+        ]
+      }
+    } else if (groupBy === 'team') {
+      groups = PersonnelForm.groupByField(
+        activeMembers,
         (record) => record.team,
         PersonnelForm.TEAM_OPTIONS.map((item) => item.value),
       )
-    }
-
-    if (groupBy === 'nationality') {
-      return PersonnelForm.groupByField(
-        records,
+    } else if (groupBy === 'nationality') {
+      groups = PersonnelForm.groupByField(
+        activeMembers,
         (record) => record.nationality,
         PersonnelForm.NATIONALITY_OPTIONS.map((item) => item.value),
       )
+    } else {
+      groups = PersonnelForm.groupByField(
+        activeMembers,
+        (record) => PersonnelForm.getDormitoryZone(record.dormitoryNo),
+        PersonnelForm.DORMITORY_ZONE_ORDER,
+        (key) => PersonnelForm.DORMITORY_ZONE_LABELS[key as PersonnelDormitoryZone] ?? key,
+      )
     }
 
-    return PersonnelForm.groupByField(
-      records,
-      (record) => PersonnelForm.getDormitoryZone(record.dormitoryNo),
-      PersonnelForm.DORMITORY_ZONE_ORDER,
-      (key) => PersonnelForm.DORMITORY_ZONE_LABELS[key as PersonnelDormitoryZone] ?? key,
-    )
+    if (inactiveMembers.length) {
+      groups.push({
+        key: PersonnelForm.INACTIVE_GROUP_KEY,
+        label: '离职人员',
+        members: inactiveMembers,
+      })
+    }
+
+    return groups
   }
 
   private static groupByField(
@@ -439,6 +478,25 @@ export class PersonnelForm {
     return records.filter(
       (record) => PersonnelForm.normalizeWorkshopKey(record.workshop) === workshopKey,
     )
+  }
+
+  /** 统计中工 / 印尼员工人数 */
+  static countByNationality(records: PersonnelRecord[]) {
+    let china = 0
+    let indonesia = 0
+    for (const record of records) {
+      if (record.nationality === PersonnelForm.NATIONALITY.INDONESIA) {
+        indonesia += 1
+      } else if (record.nationality === PersonnelForm.NATIONALITY.CHINA) {
+        china += 1
+      }
+    }
+    return { china, indonesia }
+  }
+
+  static formatNationalityCountNote(records: PersonnelRecord[]) {
+    const { china, indonesia } = PersonnelForm.countByNationality(records)
+    return `中工 ${china} 人，印尼员工 ${indonesia} 人`
   }
 
   static formatSelectLabel(person: Pick<PersonnelSelectOption, 'name' | 'team'>) {

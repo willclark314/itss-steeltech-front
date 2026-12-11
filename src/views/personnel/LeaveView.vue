@@ -310,11 +310,35 @@ const personnelList = ref<PersonnelRecord[]>([])
 const personnelIds = ref<string[]>([])
 /** 页面加载后固定，换年不更新 */
 const teamGroups = shallowRef<readonly TeamGroupItem[]>([])
+/** 设计组与其他同行，其余组各占一行 */
+const SHARED_ROW_TEAMS = new Set(['设计组', '其他'])
+const teamGroupRows = computed(() => {
+  const shared: TeamGroupItem[] = []
+  const rows: TeamGroupItem[][] = []
+  for (const group of teamGroups.value) {
+    if (SHARED_ROW_TEAMS.has(group.team)) {
+      shared.push(group)
+    } else {
+      rows.push([group])
+    }
+  }
+  if (shared.length) {
+    // 设计组在前、其他在后，插入到首行（细化组等之前）
+    shared.sort((a, b) => {
+      if (a.team === '设计组') return -1
+      if (b.team === '设计组') return 1
+      return 0
+    })
+    rows.unshift(shared)
+  }
+  return rows
+})
 const personnelReady = ref(false)
 
 const groupExpanded = reactive<Record<string, boolean>>({
   设计组: true,
   细化组: true,
+  其他: true,
   开发组: true,
 })
 
@@ -1122,56 +1146,63 @@ onBeforeUnmount(() => {
 
       <div class="team-groups-panel">
         <div
-          v-for="group in teamGroups"
-          :key="group.team"
-          class="team-group"
+          v-for="(row, rowIndex) in teamGroupRows"
+          :key="rowIndex"
+          class="team-groups-row"
+          :class="{ 'is-shared': row.length > 1 }"
         >
-          <div class="team-group-head">
-            <button
-              type="button"
-              class="team-toggle"
-              :class="{ 'is-off': !isGroupFullyShown(group.team) }"
-              @click="toggleGroupVisibility(group.team)"
-            >
-              <i class="team-dot" :class="{ 'is-off': !isGroupFullyShown(group.team) }" />
-              {{ group.team }}
-            </button>
+          <div
+            v-for="group in row"
+            :key="group.team"
+            class="team-group"
+          >
+            <div class="team-group-head">
+              <button
+                type="button"
+                class="team-toggle"
+                :class="{ 'is-off': !isGroupFullyShown(group.team) }"
+                @click="toggleGroupVisibility(group.team)"
+              >
+                <i class="team-dot" :class="{ 'is-off': !isGroupFullyShown(group.team) }" />
+                {{ group.team }}
+              </button>
 
-            <button
-              type="button"
-              class="team-expand"
-              :title="groupExpanded[group.team] ? '收起成员' : '展开成员'"
-              @click="toggleGroupExpanded(group.team)"
-            >
-              <el-icon>
-                <ArrowDown v-if="groupExpanded[group.team]" />
-                <ArrowRight v-else />
-              </el-icon>
-            </button>
-          </div>
+              <button
+                type="button"
+                class="team-expand"
+                :title="groupExpanded[group.team] ? '收起成员' : '展开成员'"
+                @click="toggleGroupExpanded(group.team)"
+              >
+                <el-icon>
+                  <ArrowDown v-if="groupExpanded[group.team]" />
+                  <ArrowRight v-else />
+                </el-icon>
+              </button>
+            </div>
 
-          <div v-show="groupExpanded[group.team]" class="team-members">
-            <button
-              v-for="member in group.members"
-              :key="member.personnelId"
-              type="button"
-              class="member-toggle"
-              :class="{
-                'is-off': !isPersonShown(member.personnelId),
-                'is-hovered': isMemberHighlighted(member.personnelId),
-                'is-solo': soloPersonnelId === member.personnelId,
-                'is-no-leave': !hasLeaveInYear(member.personnelId),
-              }"
-              :disabled="!hasLeaveInYear(member.personnelId)"
-              :title="hasLeaveInYear(member.personnelId) ? member.name : `${member.name}（${year} 年无休假记录）`"
-              @click="togglePersonVisibility(member.personnelId)"
-              @mouseenter="hoveredPersonnelId = member.personnelId"
-              @mouseleave="hoveredPersonnelId = null"
-              @contextmenu.prevent="openContextMenu($event, member.personnelId)"
-            >
-              <i class="legend-dot" :style="{ background: member.color }" />
-              {{ member.name }}
-            </button>
+            <div v-show="groupExpanded[group.team]" class="team-members">
+              <button
+                v-for="member in group.members"
+                :key="member.personnelId"
+                type="button"
+                class="member-toggle"
+                :class="{
+                  'is-off': !isPersonShown(member.personnelId),
+                  'is-hovered': isMemberHighlighted(member.personnelId),
+                  'is-solo': soloPersonnelId === member.personnelId,
+                  'is-no-leave': !hasLeaveInYear(member.personnelId),
+                }"
+                :disabled="!hasLeaveInYear(member.personnelId)"
+                :title="hasLeaveInYear(member.personnelId) ? member.name : `${member.name}（${year} 年无休假记录）`"
+                @click="togglePersonVisibility(member.personnelId)"
+                @mouseenter="hoveredPersonnelId = member.personnelId"
+                @mouseleave="hoveredPersonnelId = null"
+                @contextmenu.prevent="openContextMenu($event, member.personnelId)"
+              >
+                <i class="legend-dot" :style="{ background: member.color }" />
+                {{ member.name }}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1433,7 +1464,7 @@ onBeforeUnmount(() => {
   width: 76px;
 }
 
-/* 设计组 / 细化组各占一行，组内横向排列 */
+/* 设计组+其他同行，细化组等各占一行；组内横向排列 */
 .team-groups-panel {
   display: flex;
   flex: 1 1 0;
@@ -1441,6 +1472,14 @@ onBeforeUnmount(() => {
   align-items: stretch;
   gap: 6px;
   min-width: 0;
+}
+
+.team-groups-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
 }
 
 .team-group {
@@ -1451,6 +1490,12 @@ onBeforeUnmount(() => {
   gap: 4px;
   width: 100%;
   flex: 0 0 auto;
+  min-width: 0;
+}
+
+.team-groups-row.is-shared .team-group {
+  width: auto;
+  flex: 0 1 auto;
 }
 
 .team-group-head {

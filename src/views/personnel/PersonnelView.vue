@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowDown, Download, EditPen, Upload } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, Download, EditPen, Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import {
   downloadPersonnelCsvTemplate,
@@ -8,7 +8,7 @@ import {
   importPersonnelCsv,
 } from '@/api/personnel'
 import { PersonnelForm } from '@/models/personnel'
-import type { PersonnelGroupBy, PersonnelRecord } from '@/models/personnel'
+import type { PersonnelGroupBy, PersonnelRecord, PersonnelRecordGroup } from '@/models/personnel'
 import PersonnelDetailDrawer from '@/components/personnel/PersonnelDetailDrawer.vue'
 import PersonnelFormDialog from '@/components/personnel/PersonnelFormDialog.vue'
 import PersonnelTable from '@/components/personnel/PersonnelTable.vue'
@@ -35,6 +35,7 @@ const groupByOptions = PersonnelForm.GROUP_BY_OPTIONS
 const tableData = ref<PersonnelRecord[]>([])
 const filteredData = ref<PersonnelRecord[]>([])
 const groupBy = ref<PersonnelGroupBy>('team')
+const groupExpanded = reactive<Record<string, boolean>>({})
 
 const workshopTabs = computed(() => PersonnelForm.collectWorkshopTabs(filteredData.value))
 
@@ -43,10 +44,76 @@ const workshopData = computed(() =>
 )
 
 const recordGroups = computed(() => PersonnelForm.groupRecords(workshopData.value, groupBy.value))
-const isGrouped = computed(() => Boolean(groupBy.value))
 
-function countByStatus(members: PersonnelRecord[], status: PersonnelRecord['status']) {
-  return members.filter((item) => item.status === status).length
+const workshopNationalityNote = computed(() => {
+  const activeMembers = workshopData.value.filter(
+    (item) => item.status !== PersonnelForm.STATUS.INACTIVE,
+  )
+  return PersonnelForm.formatNationalityCountNote(activeMembers)
+})
+
+function isInactiveGroup(group: PersonnelRecordGroup) {
+  return PersonnelForm.isInactiveGroup(group.key)
+}
+
+function shouldExpandByDefault(group: PersonnelRecordGroup, groups: PersonnelRecordGroup[]) {
+  if (!isInactiveGroup(group)) return true
+  // 仅查离职，或当前只有离职分组时默认展开
+  return searchForm.status === PersonnelForm.STATUS.INACTIVE || groups.length === 1
+}
+
+function syncGroupExpanded(groups: PersonnelRecordGroup[]) {
+  const nextKeys = new Set(groups.map((group) => group.key))
+  for (const key of Object.keys(groupExpanded)) {
+    if (!nextKeys.has(key)) delete groupExpanded[key]
+  }
+  for (const group of groups) {
+    if (groupExpanded[group.key] === undefined) {
+      groupExpanded[group.key] = shouldExpandByDefault(group, groups)
+    }
+  }
+}
+
+function toggleGroupExpanded(groupKey: string) {
+  groupExpanded[groupKey] = !groupExpanded[groupKey]
+}
+
+function isGroupExpanded(groupKey: string) {
+  return groupExpanded[groupKey] !== false
+}
+
+function formatGroupCount(group: PersonnelRecordGroup) {
+  const parts = [`${group.members.length} 人`]
+
+  // 按国籍分组时标题已区分国籍，不再重复注明
+  if (groupBy.value !== 'nationality') {
+    const { china, indonesia } = PersonnelForm.countByNationality(group.members)
+    parts.push(`中工 ${china} 人`)
+    parts.push(`印尼员工 ${indonesia} 人`)
+  }
+
+  if (!isInactiveGroup(group)) {
+    const leaveCount = group.members.filter(
+      (item) => item.status === PersonnelForm.STATUS.LEAVE,
+    ).length
+    if (leaveCount > 0) {
+      parts.push(`休假 ${leaveCount} 人`)
+    }
+  }
+
+  return parts.join(' · ')
+}
+
+function showTeamColumn(group: PersonnelRecordGroup) {
+  return groupBy.value !== 'team' || isInactiveGroup(group)
+}
+
+function showNationalityColumn(group: PersonnelRecordGroup) {
+  return groupBy.value !== 'nationality' || isInactiveGroup(group)
+}
+
+function showDormitoryColumn(group: PersonnelRecordGroup) {
+  return groupBy.value !== 'dormitory' || isInactiveGroup(group)
 }
 
 watch(
@@ -63,6 +130,21 @@ watch(
   { immediate: true },
 )
 
+watch(
+  recordGroups,
+  (groups) => {
+    syncGroupExpanded(groups)
+  },
+  { immediate: true },
+)
+
+watch(groupBy, () => {
+  for (const key of Object.keys(groupExpanded)) {
+    delete groupExpanded[key]
+  }
+  syncGroupExpanded(recordGroups.value)
+})
+
 async function loadPersonnel() {
   loading.value = true
   try {
@@ -77,12 +159,20 @@ async function loadPersonnel() {
 
 function handleSearch() {
   filteredData.value = PersonnelForm.filter(tableData.value, searchForm)
+  for (const key of Object.keys(groupExpanded)) {
+    delete groupExpanded[key]
+  }
+  syncGroupExpanded(recordGroups.value)
 }
 
 function handleReset() {
   searchForm.keyword = ''
   searchForm.status = ''
   filteredData.value = [...tableData.value]
+  for (const key of Object.keys(groupExpanded)) {
+    delete groupExpanded[key]
+  }
+  syncGroupExpanded(recordGroups.value)
 }
 
 onMounted(() => {
@@ -256,35 +346,38 @@ function handleCreateCommand(command: string) {
         :label="`${tab.label}（${tab.count}）`"
       />
     </el-tabs>
+    <p v-if="workshopTabs.length" class="workshop-nationality-note">
+      {{ workshopNationalityNote }}
+    </p>
 
     <template v-if="workshopTabs.length">
-      <PersonnelTable
-        v-if="!isGrouped"
-        :data="workshopData"
-        :loading="loading"
-        :show-workshop="false"
-        :show-team="true"
-        :show-nationality="true"
-        :show-dormitory="true"
-        @row-click="openDetail"
-        @detail="openDetail"
-      />
-
-      <div v-else v-loading="loading" class="record-group-list">
-        <div v-for="group in recordGroups" :key="group.key" class="record-section">
-          <div class="record-section-header">
+      <div v-loading="loading" class="record-group-list">
+        <div
+          v-for="group in recordGroups"
+          :key="group.key"
+          class="record-section"
+          :class="{ 'is-inactive': isInactiveGroup(group) }"
+        >
+          <button
+            type="button"
+            class="record-section-header"
+            :title="isGroupExpanded(group.key) ? '收起分组' : '展开分组'"
+            @click="toggleGroupExpanded(group.key)"
+          >
+            <el-icon class="record-section-arrow">
+              <ArrowDown v-if="isGroupExpanded(group.key)" />
+              <ArrowRight v-else />
+            </el-icon>
             <span class="record-section-title">{{ group.label }}</span>
-            <span class="record-section-count">
-              在职 {{ countByStatus(group.members, 'active') }} 人 · 离职
-              {{ countByStatus(group.members, 'inactive') }} 人
-            </span>
-          </div>
+            <span class="record-section-count">{{ formatGroupCount(group) }}</span>
+          </button>
           <PersonnelTable
+            v-show="isGroupExpanded(group.key)"
             :data="group.members"
             :show-workshop="false"
-            :show-team="groupBy !== 'team'"
-            :show-nationality="groupBy !== 'nationality'"
-            :show-dormitory="groupBy !== 'dormitory'"
+            :show-team="showTeamColumn(group)"
+            :show-nationality="showNationalityColumn(group)"
+            :show-dormitory="showDormitoryColumn(group)"
             @row-click="openDetail"
             @detail="openDetail"
           />
@@ -318,11 +411,17 @@ function handleCreateCommand(command: string) {
 }
 
 .workshop-tabs {
-  margin-bottom: 12px;
+  margin-bottom: 4px;
 }
 
 .workshop-tabs :deep(.el-tabs__header) {
   margin-bottom: 0;
+}
+
+.workshop-nationality-note {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
 }
 
 .hidden-file-input {
@@ -332,18 +431,35 @@ function handleCreateCommand(command: string) {
 .record-group-list {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   overflow-x: auto;
 }
 
 .record-section-header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  width: 100%;
   margin-bottom: 10px;
   padding: 8px 12px;
-  background: var(--el-fill-color-light);
+  border: none;
   border-radius: 6px;
+  background: var(--el-fill-color-light);
+  text-align: left;
+  cursor: pointer;
+}
+
+.record-section-header:hover {
+  background: var(--el-fill-color);
+}
+
+.record-section.is-inactive .record-section-header {
+  background: var(--el-fill-color);
+}
+
+.record-section-arrow {
+  flex-shrink: 0;
+  color: var(--el-text-color-secondary);
 }
 
 .record-section-title {

@@ -79,9 +79,9 @@ function getRowClassName({ row }: { row: ContactRecord }) {
     <el-table-column label="联系单号" width="220" class-name="tag-column contact-id-column">
       <template #default="{ row }">
         <div class="contact-id-cell" :class="{ 'is-child': (row.sortOrder ?? 0) > 0 }">
-          <OverflowTooltip :content="ContactForm.formatDisplayId(row.id, row.projectNos?.[0])">
+          <OverflowTooltip :content="ContactForm.formatDisplayRecord(toContactRecord(row))">
             <el-tag :type="getRelationMeta(toContactRecord(row)).type" size="small" class="cell-tag">
-              {{ ContactForm.formatDisplayId(row.id, row.projectNos?.[0]) }}
+              {{ ContactForm.formatDisplayRecord(toContactRecord(row)) }}
             </el-tag>
           </OverflowTooltip>
           <el-tag v-if="getRelationMeta(toContactRecord(row)).label !== '主单'" size="small" class="cell-tag relation-tag" :type="getRelationMeta(toContactRecord(row)).type">

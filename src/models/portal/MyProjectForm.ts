@@ -52,6 +52,43 @@ export class MyProjectForm {
     )
   }
 
+  /**
+   * 管理员代看某人时，按角色表还原其角色码（人员直绑 + 科室绑）。
+   * 与后端 get_personnel_role_ids 规则对齐。
+   */
+  static resolveRoleCodesFromCatalog(
+    personnelId: string,
+    options: {
+      roles: ReadonlyArray<{
+        code: string
+        status?: string
+        assignedPersonnelIds?: readonly string[]
+        assignedWorkshops?: readonly string[]
+      }>
+      workshop?: string
+    },
+  ) {
+    if (!personnelId) return [] as string[]
+    const workshop = (options.workshop || '').trim()
+    const codes = new Set<string>()
+    for (const role of options.roles) {
+      if (role.status && role.status !== 'active') continue
+      const code = (role.code || '').trim()
+      if (!code) continue
+      if (role.assignedPersonnelIds?.includes(personnelId)) {
+        codes.add(code)
+        continue
+      }
+      if (
+        workshop &&
+        role.assignedWorkshops?.some((item) => (item || '').trim() === workshop)
+      ) {
+        codes.add(code)
+      }
+    }
+    return [...codes]
+  }
+
   static isDesignTeam(personnelTeam = '') {
     return personnelTeam === MY_PROJECT_DESIGN_TEAM
   }
@@ -94,12 +131,13 @@ export class MyProjectForm {
 
   static canEditDesignProgress(
     personnelTeam: string,
-    record: Pick<ProjectRecord, 'natures' | 'status'>,
+    record: Pick<ProjectRecord, 'natures' | 'status' | 'designWorkflow'>,
   ) {
     return (
       ProjectForm.canEditNatureProgressByStatus(record.status) &&
       personnelTeam === MY_PROJECT_DESIGN_TEAM &&
-      ProjectForm.isNatureApplicable(record, ProjectForm.NATURE.DESIGN)
+      ProjectForm.isNatureApplicable(record, ProjectForm.NATURE.DESIGN) &&
+      Boolean(record.designWorkflow)
     )
   }
 
@@ -121,10 +159,15 @@ export class MyProjectForm {
       | 'natures'
       | 'designCompleted'
       | 'detailCompleted'
+      | 'tileLayoutCompleted'
+      | 'floorDeckLayoutCompleted'
       | 'assignedPersonnel'
       | 'designWorkPath'
       | 'detailWorkPath'
       | 'detailWorkflow'
+      | 'designWorkflow'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
     personnelTeam: string,
   ): MyProjectFlowSegment[] {
@@ -197,10 +240,15 @@ export class MyProjectForm {
       | 'natures'
       | 'designCompleted'
       | 'detailCompleted'
+      | 'tileLayoutCompleted'
+      | 'floorDeckLayoutCompleted'
       | 'assignedPersonnel'
       | 'designWorkPath'
       | 'detailWorkPath'
       | 'detailWorkflow'
+      | 'designWorkflow'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
   ): MyProjectFlowSegment[] {
     const processMeta = ProjectForm.STATUS_MAP[record.status]
@@ -220,7 +268,8 @@ export class MyProjectForm {
         ...ProjectForm.getNatureProgressMeta(record, ProjectForm.NATURE.DESIGN),
         editable:
           ProjectForm.canEditNatureProgressByStatus(record.status) &&
-          ProjectForm.isNatureApplicable(record, ProjectForm.NATURE.DESIGN),
+          ProjectForm.isNatureApplicable(record, ProjectForm.NATURE.DESIGN) &&
+          Boolean(record.designWorkflow),
         usesDetailWorkflow: false,
       })
       segments.push({
@@ -255,7 +304,9 @@ export class MyProjectForm {
       segments.push({
         kind: 'design',
         ...ProjectForm.getNatureProgressMeta(record, ProjectForm.NATURE.DESIGN),
-        editable: ProjectForm.canEditNatureProgressByStatus(record.status),
+        editable:
+          ProjectForm.canEditNatureProgressByStatus(record.status) &&
+          Boolean(record.designWorkflow),
         usesDetailWorkflow: false,
       })
     } else if (ProjectForm.hasDetailGroupNature(record)) {
@@ -278,9 +329,14 @@ export class MyProjectForm {
       | 'natures'
       | 'designCompleted'
       | 'detailCompleted'
+      | 'tileLayoutCompleted'
+      | 'floorDeckLayoutCompleted'
       | 'assignedPersonnel'
       | 'designWorkPath'
       | 'detailWorkPath'
+      | 'designWorkflow'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
     segments: MyProjectFlowSegment[],
   ) {
@@ -289,7 +345,7 @@ export class MyProjectForm {
       segments.push({
         kind: 'tile',
         ...ProjectForm.getNatureProgressMeta(record, ProjectForm.NATURE.TILE_LAYOUT),
-        editable: canEdit,
+        editable: canEdit && Boolean(record.tileLayoutWorkflow),
         usesDetailWorkflow: false,
       })
     }
@@ -297,10 +353,21 @@ export class MyProjectForm {
       segments.push({
         kind: 'floorDeck',
         ...ProjectForm.getNatureProgressMeta(record, ProjectForm.NATURE.FLOOR_DECK_LAYOUT),
-        editable: canEdit,
+        editable: canEdit && Boolean(record.floorDeckLayoutWorkflow),
         usesDetailWorkflow: false,
       })
     }
+  }
+
+  static getTileProgressOptions(record: ProjectRecord) {
+    const currentPhase =
+      ProjectForm.getNatureProgressPhase(record, ProjectForm.NATURE.TILE_LAYOUT) ?? 'not_started'
+    const phases: NatureProgressPhase[] = ['not_started', 'in_progress', 'completed']
+    return phases.map((phase) => ({
+      value: phase,
+      label: ProjectForm.NATURE_PROGRESS_LABELS.tile_layout[phase],
+      selected: phase === currentPhase,
+    }))
   }
 
   static getProcessStatusOptions() {
@@ -341,8 +408,32 @@ export class MyProjectForm {
     return { status }
   }
 
+  static buildProcessEditPayload(input: {
+    status: ProjectStatus
+    plannedStartDate: string
+    plannedEndDate: string
+  }) {
+    return {
+      status: input.status,
+      plannedStartDate: input.plannedStartDate,
+      plannedEndDate: input.plannedEndDate,
+    }
+  }
+
   static buildDesignProgressPayload(phase: NatureProgressPhase) {
     return { designCompleted: MyProjectForm.progressPhaseToDesignCompleted(phase) }
+  }
+
+  /** 设计进度弹层保存：按独立 designStatus 写入设计流程 */
+  static buildDesignWorkflowProgressPayload(
+    phase: NatureProgressPhase,
+    dates?: { designStartedAt?: string; designCompletedAt?: string },
+  ) {
+    return {
+      designStatus: phase,
+      designStartedAt: (dates?.designStartedAt || '').trim(),
+      designCompletedAt: (dates?.designCompletedAt || '').trim(),
+    }
   }
 
   static buildSimpleDetailProgressPayload(phase: NatureProgressPhase) {

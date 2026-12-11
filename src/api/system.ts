@@ -111,10 +111,23 @@ export function generateWorkPath(payload: GenerateWorkPathPayload) {
   })
 }
 
+export interface NavigationGroupPayload {
+  id: string
+  name: string
+  systemId: string
+  pages: string[]
+}
+
+export type NavigationMenuEntryPayload =
+  | { type: 'page'; pageKey: string }
+  | { type: 'group'; groupId: string }
+
 export interface NavigationOrderResponse {
   systems: string[]
   pages: string[]
   hiddenPages?: string[]
+  groups?: NavigationGroupPayload[]
+  systemMenus?: Record<string, NavigationMenuEntryPayload[]>
 }
 
 export function fetchNavigationOrder() {

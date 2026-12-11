@@ -23,6 +23,12 @@ const mainChildren: RouteRecordRaw[] = [
     meta: { title: '首页', pageKey: 'home' },
   },
   {
+    path: 'portal/announcement',
+    name: 'Announcement',
+    component: () => import('@/views/portal/AnnouncementView.vue'),
+    meta: { title: '公告', pageKey: 'announcement' },
+  },
+  {
     path: 'portal/about',
     name: 'About',
     component: () => import('@/views/portal/AboutView.vue'),
@@ -103,6 +109,12 @@ const mainChildren: RouteRecordRaw[] = [
     meta: { title: '设计发图计划', pageKey: 'design-drawing-issue-plan' },
   },
   {
+    path: 'business/design-drawing-review',
+    name: 'DesignDrawingReview',
+    component: () => import('@/views/biz/DesignDrawingReviewView.vue'),
+    meta: { title: '设计校审', pageKey: 'design-drawing-review' },
+  },
+  {
     path: 'business/detail-team-schedule',
     name: 'DetailTeamSchedule',
     component: () => import('@/views/biz/DetailTeamScheduleView.vue'),
@@ -113,6 +125,12 @@ const mainChildren: RouteRecordRaw[] = [
     name: 'DrawingIssuePlan',
     component: () => import('@/views/biz/DrawingIssuePlanView.vue'),
     meta: { title: '细化发图计划', pageKey: 'drawing-issue-plan' },
+  },
+  {
+    path: 'business/detail-drawing-review',
+    name: 'DetailDrawingReview',
+    component: () => import('@/views/biz/DetailDrawingReviewView.vue'),
+    meta: { title: '细化校审', pageKey: 'detail-drawing-review' },
   },
   {
     path: 'business/weekly-meeting',
@@ -139,6 +157,12 @@ const mainChildren: RouteRecordRaw[] = [
     meta: { title: '项目结算', pageKey: 'settlement-record' },
   },
   {
+    path: 'business/performance-score',
+    name: 'PerformanceScore',
+    component: () => import('@/views/biz/PerformanceScoreView.vue'),
+    meta: { title: '绩效评分', pageKey: 'performance-score' },
+  },
+  {
     path: 'production/sample',
     name: 'ProductionSample',
     component: () => import('@/views/production/ProductionSampleView.vue'),
@@ -161,6 +185,10 @@ const mainChildren: RouteRecordRaw[] = [
     name: 'ProductionProjectOverview',
     component: () => import('@/views/production/ProductionProjectOverviewView.vue'),
     meta: { title: '项目概况', pageKey: 'production-project-browse' },
+  },
+  {
+    path: 'production/performance-score',
+    redirect: '/business/performance-score',
   },
   {
     path: 'personnel/person',

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { FullScreen, Close } from '@element-plus/icons-vue'
 import type { SettlementCategory, SettlementPricingRecord } from '@/models/biz/settlement/SettlementRecordForm'
 
 const props = defineProps<{
@@ -14,9 +15,22 @@ const emit = defineEmits<{
 }>()
 
 const title = computed(() => (props.category === 'detail' ? '细化定价依据' : '设计定价依据'))
+const isFullscreen = ref(false)
+const tableHeight = computed(() => (isFullscreen.value ? 'calc(100vh - 120px)' : '480px'))
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible) isFullscreen.value = false
+  },
+)
 
 function handleClose() {
   emit('update:visible', false)
+}
+
+function toggleFullscreen() {
+  isFullscreen.value = !isFullscreen.value
 }
 </script>
 
@@ -24,16 +38,36 @@ function handleClose() {
   <el-dialog
     :model-value="visible"
     :title="title"
-    width="920px"
+    :width="isFullscreen ? '100%' : '920px'"
+    :fullscreen="isFullscreen"
+    :show-close="false"
     destroy-on-close
+    class="settlement-pricing-dialog"
     @close="handleClose"
   >
+    <template #header="{ close, titleId, titleClass }">
+      <div class="settlement-pricing-dialog__header">
+        <span :id="titleId" :class="titleClass">{{ title }}</span>
+        <div class="settlement-pricing-dialog__actions">
+          <el-button
+            text
+            :icon="FullScreen"
+            :title="isFullscreen ? '退出全屏' : '全屏'"
+            @click="toggleFullscreen"
+          >
+            {{ isFullscreen ? '退出全屏' : '全屏' }}
+          </el-button>
+          <el-button text :icon="Close" title="关闭" @click="close" />
+        </div>
+      </div>
+    </template>
+
     <el-table
       v-loading="loading"
       :data="pricingList"
       stripe
       class="biz-data-table"
-      height="480px"
+      :height="tableHeight"
       empty-text="暂无定价依据，请导入定价表"
     >
       <el-table-column prop="pricingCode" label="定价代码" width="108" />
@@ -42,7 +76,7 @@ function handleClose() {
         v-if="category === 'design'"
         prop="calcProcess"
         label="计算过程"
-        min-width="140"
+        width="200"
         show-overflow-tooltip
       />
       <el-table-column label="单价(美元)" width="108" align="right">
@@ -55,3 +89,21 @@ function handleClose() {
     </el-table>
   </el-dialog>
 </template>
+
+<style scoped>
+.settlement-pricing-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-right: 8px;
+}
+
+.settlement-pricing-dialog__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+</style>

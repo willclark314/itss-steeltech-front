@@ -44,17 +44,22 @@ const activePersonnelRoleCodes = computed(() => {
   const personnelId = activePersonnelId.value
   if (!personnelId) return []
 
-  if (!isAdmin || personnelId === ownPersonnelId) {
+  // 非管理员：沿用登录态角色
+  if (!isAdmin) {
     return getUser()?.roles ?? []
   }
 
-  const codes: string[] = []
-  for (const role of roleOptions.value) {
-    if (role.assignedPersonnelIds.includes(personnelId)) {
-      codes.push(role.code)
-    }
+  // 管理员代看：始终按所选员工还原角色（含调图员/排板员），共享其「我的」视图权限
+  if (!roleOptions.value.length) {
+    // 角色目录尚未加载完时，避免误用管理员自身 JWT 角色
+    return []
   }
-  return codes
+
+  const selected = selectedPersonnel.value
+  return MyProjectForm.resolveRoleCodesFromCatalog(personnelId, {
+    roles: roleOptions.value,
+    workshop: selected?.workshop || '',
+  })
 })
 
 const activeDisplayName = computed(

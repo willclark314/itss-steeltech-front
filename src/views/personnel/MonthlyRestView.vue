@@ -369,13 +369,7 @@ async function handleSave() {
   saving.value = true
   try {
     const editableRows = tableRows.value.filter((row) => canEditRow(row.personnelId))
-    for (const row of editableRows) {
-      const validationError = validateIndonesianRestDays(row.personnelId)
-      if (validationError) {
-        ElMessage.warning(`${row.name}：${validationError}`)
-        return
-      }
-    }
+    // 定稿保存不强制印尼籍 1-4 天：可按当前选择（含未选）落库并锁定
 
     // 只保存当前用户有权修改的人员记录
     const records: MonthlyRestRecord[] = editableRows

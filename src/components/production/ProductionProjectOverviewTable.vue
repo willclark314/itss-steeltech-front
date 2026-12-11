@@ -82,7 +82,10 @@ function getContactLinks(row: ProjectRecord): ProjectContactLink[] {
 }
 
 function getContactLinkLabel(link: ProjectContactLink, row: ProjectRecord) {
-  return ContactForm.formatDisplayId(link.contactFormId, ProjectForm.getDisplayProjectNo(row))
+  return ContactForm.formatDisplayId(
+    link.contactFormNo || link.contactFormId,
+    ProjectForm.getDisplayProjectNo(row),
+  )
 }
 
 function getContactLinkSummary(links: ProjectContactLink[], row: ProjectRecord) {

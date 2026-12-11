@@ -352,6 +352,100 @@ onMounted(() => {
   }
 }
 
+/* 移动端：模块单列滚动，功能入口两列卡片 */
+@media (max-width: 768px) {
+  .home-page {
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
+    gap: 10px;
+    padding-bottom: 8px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .intro-panel__body {
+    padding: 12px 14px;
+    background: linear-gradient(180deg, var(--home-accent-soft), transparent 120px);
+  }
+
+  .intro-panel__title {
+    margin-bottom: 6px;
+    font-size: 16px;
+  }
+
+  .intro-panel__text {
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .module-list {
+    display: flex;
+    flex-direction: column;
+    grid-template-columns: none;
+    grid-template-rows: none;
+    flex: none;
+    gap: 10px;
+    overflow: visible;
+  }
+
+  .module-panel {
+    overflow: visible;
+  }
+
+  .module-panel__header {
+    padding: 12px 14px;
+  }
+
+  .module-panel__name {
+    font-size: 15px;
+  }
+
+  .module-panel__summary {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    line-height: 1.45;
+  }
+
+  .feature-map {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 12px 12px;
+    overflow: visible;
+  }
+
+  .feature-link {
+    align-items: flex-start;
+    min-height: 64px;
+    padding: 10px;
+    border-radius: 6px;
+  }
+
+  .feature-link:active {
+    background: var(--home-accent-hover);
+  }
+
+  .feature-link__main {
+    gap: 4px;
+  }
+
+  .feature-link__title {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  .feature-link__desc {
+    -webkit-line-clamp: 2;
+    font-size: 11px;
+  }
+
+  .feature-link__arrow {
+    margin-top: 1px;
+    font-size: 12px;
+  }
+}
+
 html.dark .home-page {
   --home-accent-soft: rgba(24, 144, 255, 0.12);
   --home-accent-hover: rgba(24, 144, 255, 0.08);

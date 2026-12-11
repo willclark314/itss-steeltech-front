@@ -50,6 +50,15 @@ export const APP_PAGES: AppPageDefinition[] = [
     description: '查看分配给自己的项目及关联联系单',
   },
   {
+    pageKey: 'announcement',
+    pageName: '公告',
+    module: '门户',
+    systemId: 'portal',
+    path: '/portal/announcement',
+    icon: 'Bell',
+    description: '查看技术资料与系统公告',
+  },
+  {
     pageKey: 'about',
     pageName: '关于',
     module: '门户',
@@ -149,6 +158,15 @@ export const APP_PAGES: AppPageDefinition[] = [
     description: '按月维护设计/排瓦/排楼承板图纸发出计划与实际时间',
   },
   {
+    pageKey: 'design-drawing-review',
+    pageName: '设计校审',
+    module: '钢构技术系统',
+    systemId: 'business',
+    path: '/business/design-drawing-review',
+    icon: 'DocumentChecked',
+    description: '设计图纸校审：按项目套图版本建单，校对/审核意见与截图',
+  },
+  {
     pageKey: 'detail-team-schedule',
     pageName: '细化组排班',
     module: '钢构技术系统',
@@ -165,6 +183,15 @@ export const APP_PAGES: AppPageDefinition[] = [
     path: '/business/drawing-issue-plan',
     icon: 'Document',
     description: '按月维护细化/排楼承板图纸发出计划与实际时间（细化仅此页）',
+  },
+  {
+    pageKey: 'detail-drawing-review',
+    pageName: '细化校审',
+    module: '钢构技术系统',
+    systemId: 'business',
+    path: '/business/detail-drawing-review',
+    icon: 'DocumentChecked',
+    description: '细化图纸校审：细化模型/清单/设计图纸意见，与设计校审互跳',
   },
   {
     pageKey: 'weekly-meeting',
@@ -201,6 +228,15 @@ export const APP_PAGES: AppPageDefinition[] = [
     path: '/business/settlement-record',
     icon: 'Money',
     description: '按定价依据维护钢结构技术科细化结算与设计结算记录',
+  },
+  {
+    pageKey: 'performance-score',
+    pageName: '绩效评分',
+    module: '钢构技术系统',
+    systemId: 'business',
+    path: '/business/performance-score',
+    icon: 'Trophy',
+    description: '钢结构技术科班长级及以下科员月度绩效考核评分，支持 Excel 导入导出',
   },
   {
     pageKey: 'production-sample',
@@ -290,7 +326,7 @@ export const APP_PAGES: AppPageDefinition[] = [
     systemId: 'system',
     path: '/system/page-config',
     icon: 'Menu',
-    description: '调整顶部系统与各系统侧栏页面的显示顺序，以及页面是否展示',
+    description: '调整顶部系统与各系统侧栏页面的显示顺序、分组，以及页面是否展示',
   },
 ]
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import '@/styles/biz-page-card.css'
-import { computed, onMounted, ref } from 'vue'
+import '@/styles/project-no-info-message.css'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchProjectList, updateProject } from '@/api/projects'
 import {
@@ -8,6 +10,7 @@ import {
   saveDesignTeamMemberOrder,
 } from '@/api/designTeamSchedule'
 import { fetchPersonnelList } from '@/api/personnel'
+import OverflowTooltip from '@/components/biz/OverflowTooltip.vue'
 import ProjectEditDialog from '@/components/biz/ProjectEditDialog.vue'
 import {
   DesignTeamScheduleForm,
@@ -15,7 +18,22 @@ import {
 } from '@/models/biz/project'
 import type { ProjectRecord } from '@/models/biz/project'
 import { canEditPage } from '@/utils/permission'
+import { copyProjectNoAndShowInfo } from '@/utils/projectNoMessage'
 
+/** 成员排班弹窗、日期/流程编辑控件按需加载，减轻排班页首屏体积 */
+const DesignMemberScheduleDialog = defineAsyncComponent(
+  () => import('@/components/biz/DesignMemberScheduleDialog.vue'),
+)
+const ProjectDateEditCell = defineAsyncComponent(
+  () => import('@/components/biz/ProjectDateEditCell.vue'),
+)
+const ProjectFlowStatusEditCell = defineAsyncComponent(
+  () => import('@/components/biz/ProjectFlowStatusEditCell.vue'),
+)
+
+type ProjectPlanDateField = 'plannedStartDate' | 'plannedEndDate' | 'actualEndDate'
+
+const router = useRouter()
 const canEditSchedule = computed(() => canEditPage('design-team-schedule'))
 const canEditProject = computed(() => canEditPage('project'))
 
@@ -44,6 +62,14 @@ const draggingMemberId = ref<string | null>(null)
 
 const editDialogVisible = ref(false)
 const editingProject = ref<ProjectRecord | null>(null)
+const savingDateKey = ref('')
+
+const memberScheduleVisible = ref(false)
+const memberSchedulePersonnelId = ref('')
+const memberSchedulePersonnelName = ref('')
+const memberScheduleDialogRef = ref<{
+  replaceProject: (record: ProjectRecord, previousProjectNo?: string) => void
+} | null>(null)
 
 const allProjects = ref<ProjectRecord[]>([])
 const designTeamMembers = ref(
@@ -74,9 +100,53 @@ function getProject(projectNo: string) {
   return allProjects.value.find((item) => item.projectNo === projectNo) ?? null
 }
 
+async function handleProjectNoClick(project: ProjectRecord) {
+  await copyProjectNoAndShowInfo(router, {
+    projectNo: project.projectNo,
+    projectName: project.name,
+    linkedProject: project,
+  })
+}
+
+function handleFlowStatusUpdated(record: ProjectRecord) {
+  replaceProject(record)
+  memberScheduleDialogRef.value?.replaceProject(record)
+}
+
 function openEditDialog(project: ProjectRecord) {
   editingProject.value = project
   editDialogVisible.value = true
+}
+
+function openMemberSchedule(member: { personnelId: string; name: string }) {
+  memberSchedulePersonnelId.value = member.personnelId
+  memberSchedulePersonnelName.value = member.name
+  memberScheduleVisible.value = true
+}
+
+function isPlanDateSaving(projectNo: string, field: ProjectPlanDateField) {
+  return savingDateKey.value === `${projectNo}:${field}`
+}
+
+async function handlePlanDateChange(
+  project: ProjectRecord,
+  field: ProjectPlanDateField,
+  value: string,
+) {
+  const savingKey = `${project.projectNo}:${field}`
+  savingDateKey.value = savingKey
+  try {
+    const updated = await updateProject(project.projectNo, { [field]: value })
+    replaceProject(updated)
+    memberScheduleDialogRef.value?.replaceProject(updated)
+    ElMessage.success('日期已保存')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存日期失败')
+  } finally {
+    if (savingDateKey.value === savingKey) {
+      savingDateKey.value = ''
+    }
+  }
 }
 
 function encodeDragPayload(payload: DragProjectPayload) {
@@ -108,7 +178,8 @@ function handleProjectDragStart(
   const payload: DragProjectPayload = { projectNo, sourcePersonnelId }
   event.dataTransfer?.setData(DRAG_MIME, encodeDragPayload(payload))
   event.dataTransfer?.setData('text/plain', projectNo)
-  event.dataTransfer!.effectAllowed = 'move'
+  // copy：Ctrl 追加分配；move：转派
+  event.dataTransfer!.effectAllowed = 'copyMove'
   draggingProjectNo.value = projectNo
 }
 
@@ -170,7 +241,8 @@ function handleMemberDragOver(event: DragEvent, personnelId: string) {
   }
 
   event.preventDefault()
-  event.dataTransfer!.dropEffect = 'move'
+  // Ctrl：追加到分配人员；否则转派
+  event.dataTransfer!.dropEffect = event.ctrlKey ? 'copy' : 'move'
   dragOverMemberId.value = personnelId
   dragOverMemberReorderId.value = null
 }
@@ -240,6 +312,7 @@ async function assignProjectToMember(
   payload: DragProjectPayload,
   targetPersonnelId: string,
   targetPersonnelName: string,
+  append = false,
 ) {
   const project = getProject(payload.projectNo)
   if (!project) return
@@ -248,6 +321,7 @@ async function assignProjectToMember(
     project,
     targetPersonnelId,
     payload.sourcePersonnelId,
+    append,
   )
   if (!nextIds) return
 
@@ -257,6 +331,13 @@ async function assignProjectToMember(
       assignedPersonnelIds: nextIds,
     })
     replaceProject(updated)
+
+    if (append) {
+      ElMessage.success(
+        `已将 ${targetPersonnelName} 添加到「${project.projectNo}」的分配人员`,
+      )
+      return
+    }
 
     if (payload.sourcePersonnelId) {
       const sourceName =
@@ -306,11 +387,18 @@ async function handleMemberDrop(
   const payload = decodeDragPayload(event)
   if (!payload || !canEditProject.value) return
 
-  await assignProjectToMember(payload, targetPersonnelId, targetPersonnelName)
+  const append = event.ctrlKey
+  await assignProjectToMember(
+    payload,
+    targetPersonnelId,
+    targetPersonnelName,
+    append,
+  )
 }
 
 function handleProjectSaved(record: ProjectRecord, previousProjectNo?: string) {
   replaceProject(record, previousProjectNo)
+  memberScheduleDialogRef.value?.replaceProject(record, previousProjectNo)
 }
 
 function handleProjectSplit({ original, clone }: { original: ProjectRecord; clone: ProjectRecord }) {
@@ -332,7 +420,7 @@ onMounted(() => {
         <div class="card-header__title">
           <span class="card-title">设计组排班</span>
           <span class="card-subtitle">
-            拖拽左侧或成员手上的项目到目标人员以分配；拖拽人员卡片标题栏可调整排列顺序；点击编辑按钮可修改属性
+            拖拽项目到目标人员以分配/转派，按住 Ctrl 拖放则追加到分配人员；拖拽人员卡片标题栏可调整排列顺序；点击编辑按钮可修改属性
           </span>
         </div>
         <el-button :loading="loading" @click="loadData">刷新</el-button>
@@ -394,6 +482,11 @@ onMounted(() => {
               <div class="project-item__name">{{ project.name }}</div>
               <div class="project-item__meta">
                 <span>负责人：{{ DesignTeamScheduleForm.formatAssignees(project) }}</span>
+                <span
+                  v-if="DesignTeamScheduleForm.isUnassigned(project) && project.receivedDate"
+                >
+                  收联系单时间：{{ project.receivedDate }}
+                </span>
                 <span v-if="project.plannedEndDate">计划完成：{{ project.plannedEndDate }}</span>
               </div>
             </div>
@@ -408,7 +501,9 @@ onMounted(() => {
             <span class="panel-title">设计组人员</span>
             <el-tag size="small" type="success">{{ memberWorkloads.length }} 人</el-tag>
           </div>
-          <p class="panel-hint">将项目拖入人员卡片即可分配或转派；拖拽人员卡片标题栏可调整排列顺序</p>
+          <p class="panel-hint">
+            拖入项目可分配或转派；按住 Ctrl 拖入则将该人员追加到分配人员；拖拽人员卡片标题栏可调整排列顺序
+          </p>
         </header>
 
         <div class="panel-body">
@@ -434,7 +529,15 @@ onMounted(() => {
                 @dragend.stop="handleMemberCardDragEnd"
               >
                 <div class="member-card__identity">
-                  <span class="member-card__name">{{ member.name }}</span>
+                  <button
+                    type="button"
+                    class="member-card__name"
+                    title="查看详细排班"
+                    @mousedown.stop
+                    @click.stop="openMemberSchedule(member)"
+                  >
+                    {{ member.name }}
+                  </button>
                   <span v-if="member.position" class="member-card__position">
                     {{ member.position }}
                   </span>
@@ -460,8 +563,80 @@ onMounted(() => {
                   @dragend="handleProjectDragEnd"
                 >
                   <div class="member-project-item__main">
-                    <span class="member-project-item__no">{{ ProjectForm.getDisplayProjectNo(project) }}</span>
-                    <span class="member-project-item__name">{{ project.name }}</span>
+                    <button
+                      type="button"
+                      class="member-project-item__no"
+                      title="点击复制项目号"
+                      @mousedown.stop
+                      @dragstart.stop.prevent
+                      @click.stop="handleProjectNoClick(project)"
+                    >
+                      {{ ProjectForm.getDisplayProjectNo(project) }}
+                    </button>
+                    <OverflowTooltip
+                      v-if="project.name"
+                      :content="project.name"
+                      placement="top"
+                    >
+                      <span class="member-project-item__name ellipsis-cell">{{ project.name }}</span>
+                    </OverflowTooltip>
+                    <span v-else class="member-project-item__name">-</span>
+                    <div
+                      class="member-project-item__flow"
+                      @mousedown.stop
+                      @dragstart.stop.prevent
+                      @click.stop
+                    >
+                      <ProjectFlowStatusEditCell
+                        v-if="canEditProject"
+                        :project="project"
+                        :personnel-team="DesignTeamScheduleForm.DESIGN_TEAM"
+                        @updated="handleFlowStatusUpdated"
+                      />
+                      <div v-else class="member-project-item__flow-readonly">
+                        <el-tag
+                          v-for="item in ProjectForm.getFlowStatusItems(project)"
+                          :key="item.label"
+                          :type="item.type"
+                          size="small"
+                        >
+                          {{ item.label }}
+                        </el-tag>
+                      </div>
+                    </div>
+                    <div
+                      class="member-project-item__meta"
+                      @mousedown.stop
+                      @dragstart.stop.prevent
+                    >
+                      <div class="member-project-item__date">
+                        <span class="member-project-item__date-label">计划开始</span>
+                        <ProjectDateEditCell
+                          :model-value="project.plannedStartDate"
+                          :loading="isPlanDateSaving(project.projectNo, 'plannedStartDate')"
+                          :disabled="!canEditProject"
+                          @change="handlePlanDateChange(project, 'plannedStartDate', $event)"
+                        />
+                      </div>
+                      <div class="member-project-item__date">
+                        <span class="member-project-item__date-label">计划结束</span>
+                        <ProjectDateEditCell
+                          :model-value="project.plannedEndDate"
+                          :loading="isPlanDateSaving(project.projectNo, 'plannedEndDate')"
+                          :disabled="!canEditProject"
+                          @change="handlePlanDateChange(project, 'plannedEndDate', $event)"
+                        />
+                      </div>
+                      <div class="member-project-item__date">
+                        <span class="member-project-item__date-label">实际结束</span>
+                        <ProjectDateEditCell
+                          :model-value="project.actualEndDate"
+                          :loading="isPlanDateSaving(project.projectNo, 'actualEndDate')"
+                          :disabled="!canEditProject"
+                          @change="handlePlanDateChange(project, 'actualEndDate', $event)"
+                        />
+                      </div>
+                    </div>
                   </div>
                   <div class="member-project-item__actions">
                     <el-button
@@ -487,6 +662,14 @@ onMounted(() => {
       </section>
     </div>
   </el-card>
+
+  <DesignMemberScheduleDialog
+    ref="memberScheduleDialogRef"
+    v-model:visible="memberScheduleVisible"
+    :personnel-id="memberSchedulePersonnelId"
+    :personnel-name="memberSchedulePersonnelName"
+    @edit="openEditDialog"
+  />
 
   <ProjectEditDialog
     v-model:visible="editDialogVisible"
@@ -754,9 +937,22 @@ onMounted(() => {
 }
 
 .member-card__name {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+
+.member-card__name:hover {
+  color: var(--el-color-primary);
+  text-decoration: underline;
 }
 
 .member-card__position {
@@ -785,7 +981,7 @@ onMounted(() => {
 
 .member-project-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   padding: 8px;
@@ -817,12 +1013,26 @@ onMounted(() => {
 }
 
 .member-project-item__no {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
   font-size: 12px;
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--el-color-primary);
+}
+
+.member-project-item__no:hover {
+  text-decoration: underline;
 }
 
 .member-project-item__name {
+  display: block;
+  width: 100%;
   font-size: 12px;
   line-height: 1.4;
   color: var(--el-text-color-secondary);
@@ -831,11 +1041,96 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.member-project-item__main :deep(.overflow-tooltip-trigger) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.member-project-item__flow {
+  margin-top: 4px;
+  min-width: 0;
+  cursor: default;
+}
+
+.member-project-item__flow :deep(.flow-status-preview) {
+  min-height: auto;
+  width: auto;
+  padding: 0;
+}
+
+.member-project-item__flow :deep(.flow-status-preview:hover) {
+  background: transparent;
+}
+
+.member-project-item__flow :deep(.flow-status-tag-list),
+.member-project-item__flow-readonly {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.member-project-item__flow :deep(.cell-tag) {
+  margin: 0;
+}
+
+.member-project-item__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.member-project-item__date {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  cursor: default;
+}
+
+.member-project-item__date-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--el-text-color-placeholder);
+}
+
+.member-project-item__date :deep(.date-display) {
+  width: auto;
+  min-width: 88px;
+  height: 20px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.member-project-item__date :deep(.project-date-picker) {
+  width: 132px;
+}
+
+.member-project-item__date :deep(.project-date-picker .el-input__wrapper) {
+  min-height: 22px;
+  height: 22px;
+}
+
+.member-project-item__date :deep(.project-date-picker .el-input__inner) {
+  height: 22px;
+  font-size: 11px;
+  line-height: 22px;
+  text-align: left;
+}
+
 .member-project-item__actions {
   display: flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  padding-top: 2px;
 }
 
 .member-project-item__edit-btn {

@@ -135,18 +135,47 @@ export class DetailWorkflowForm {
     detail_completed: 'success',
   }
 
-  static readonly DATETIME_FORMAT = 'YYYY-MM-DD HH:mm:ss'
-  /** 调图阶段仅精确到年月 */
+  /** @deprecated 细化阶段起止统一到日，请使用 DATE_FORMAT */
+  static readonly DATETIME_FORMAT = 'YYYY-MM-DD'
+  /** 建模 / 调图 / 排板起止精确到日 */
+  static readonly DATE_FORMAT = 'YYYY-MM-DD'
+  /** @deprecated 请使用 DATE_FORMAT；保留以兼容旧引用 */
   static readonly YEAR_MONTH_FORMAT = 'YYYY-MM'
 
   static needsDetailWorkflow(natures: readonly ProjectNatureCode[]) {
     return natures.includes(ProjectForm.NATURE.DETAIL)
   }
 
-  static normalizeYearMonth(value: string | null | undefined) {
+  /** 细化阶段起止：精确到日；兼容历史带时分秒 /「仅年月」值 */
+  static normalizePhaseDate(value: string | null | undefined) {
     const text = (value || '').trim()
     if (!text) return ''
-    return text.slice(0, 7)
+    if (/^\d{4}-\d{2}$/.test(text)) return `${text}-01`
+    return text.slice(0, 10)
+  }
+
+  /** @deprecated 请使用 normalizePhaseDate */
+  static normalizeDrawingDate(value: string | null | undefined) {
+    return DetailWorkflowForm.normalizePhaseDate(value)
+  }
+
+  static normalizeYearMonth(value: string | null | undefined) {
+    return DetailWorkflowForm.normalizePhaseDate(value).slice(0, 7)
+  }
+
+  static createDefaultEditForm(): DetailWorkflowEditForm {
+    return {
+      plateLayoutEnabled: true,
+      modelingStatus: DetailWorkflowForm.STATUS.NOT_STARTED,
+      modelingStartedAt: '',
+      modelingCompletedAt: '',
+      drawingStatus: DetailWorkflowForm.STATUS.NOT_STARTED,
+      drawingStartedAt: '',
+      drawingCompletedAt: '',
+      plateLayoutStatus: DetailWorkflowForm.STATUS.NOT_STARTED,
+      plateLayoutStartedAt: '',
+      plateLayoutCompletedAt: '',
+    }
   }
 
   static hasPlateLayoutPhase(
@@ -160,22 +189,26 @@ export class DetailWorkflowForm {
     return {
       plateLayoutEnabled: workflow.plateLayoutEnabled !== false,
       modelingStatus: workflow.modelingStatus,
-      modelingStartedAt: workflow.modelingStartedAt,
-      modelingCompletedAt: workflow.modelingCompletedAt,
+      modelingStartedAt: DetailWorkflowForm.normalizePhaseDate(workflow.modelingStartedAt),
+      modelingCompletedAt: DetailWorkflowForm.normalizePhaseDate(workflow.modelingCompletedAt),
       drawingStatus: workflow.drawingStatus,
-      drawingStartedAt: DetailWorkflowForm.normalizeYearMonth(workflow.drawingStartedAt),
-      drawingCompletedAt: DetailWorkflowForm.normalizeYearMonth(workflow.drawingCompletedAt),
+      drawingStartedAt: DetailWorkflowForm.normalizePhaseDate(workflow.drawingStartedAt),
+      drawingCompletedAt: DetailWorkflowForm.normalizePhaseDate(workflow.drawingCompletedAt),
       plateLayoutStatus: workflow.plateLayoutStatus,
-      plateLayoutStartedAt: workflow.plateLayoutStartedAt,
-      plateLayoutCompletedAt: workflow.plateLayoutCompletedAt,
+      plateLayoutStartedAt: DetailWorkflowForm.normalizePhaseDate(workflow.plateLayoutStartedAt),
+      plateLayoutCompletedAt: DetailWorkflowForm.normalizePhaseDate(workflow.plateLayoutCompletedAt),
     }
   }
 
   static toSavePayload(form: DetailWorkflowEditForm): DetailWorkflowEditForm {
     return {
       ...form,
-      drawingStartedAt: DetailWorkflowForm.normalizeYearMonth(form.drawingStartedAt),
-      drawingCompletedAt: DetailWorkflowForm.normalizeYearMonth(form.drawingCompletedAt),
+      modelingStartedAt: DetailWorkflowForm.normalizePhaseDate(form.modelingStartedAt),
+      modelingCompletedAt: DetailWorkflowForm.normalizePhaseDate(form.modelingCompletedAt),
+      drawingStartedAt: DetailWorkflowForm.normalizePhaseDate(form.drawingStartedAt),
+      drawingCompletedAt: DetailWorkflowForm.normalizePhaseDate(form.drawingCompletedAt),
+      plateLayoutStartedAt: DetailWorkflowForm.normalizePhaseDate(form.plateLayoutStartedAt),
+      plateLayoutCompletedAt: DetailWorkflowForm.normalizePhaseDate(form.plateLayoutCompletedAt),
     }
   }
 
@@ -221,9 +254,6 @@ export class DetailWorkflowForm {
           ? baseStatusOptions
           : [DetailWorkflowForm.STATUS.NOT_APPLICABLE],
         editable: hasPlateLayout,
-        hint: hasPlateLayout
-          ? '细化后钢板的排版，与排瓦（墙面板）/排楼承板不同。'
-          : '本项目未启用钢板排板，可在下方开关开启。',
       },
     ]
   }
@@ -307,9 +337,13 @@ export class DetailWorkflowForm {
       | 'detailWorkflow'
       | 'detailCompleted'
       | 'designCompleted'
+      | 'tileLayoutCompleted'
+      | 'floorDeckLayoutCompleted'
       | 'assignedPersonnel'
       | 'designWorkPath'
       | 'detailWorkPath'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
   ) {
     if (!DetailWorkflowForm.needsDetailWorkflow(record.natures) || !record.detailWorkflow) {
@@ -342,12 +376,14 @@ export class DetailWorkflowForm {
   }
 
   static buildDrawingTimeSavePayload(
-    workflow: DetailWorkflowRecord,
+    workflow: DetailWorkflowRecord | null | undefined,
     field: 'drawingStartedAt' | 'drawingCompletedAt',
     value: string,
   ): DetailWorkflowEditForm {
-    const form = DetailWorkflowForm.createEditForm(workflow)
-    form[field] = DetailWorkflowForm.normalizeYearMonth(value)
+    const form = workflow
+      ? DetailWorkflowForm.createEditForm(workflow)
+      : DetailWorkflowForm.createDefaultEditForm()
+    form[field] = DetailWorkflowForm.normalizePhaseDate(value)
     return DetailWorkflowForm.toSavePayload(form)
   }
 
@@ -357,19 +393,20 @@ export class DetailWorkflowForm {
     value: string,
   ): DetailWorkflowEditForm {
     const form = DetailWorkflowForm.createEditForm(workflow)
-    form[field] = value
+    form[field] = DetailWorkflowForm.normalizePhaseDate(value)
     return DetailWorkflowForm.toSavePayload(form)
   }
 
   static formatWorkflowDatetimeDisplay(value: string | null | undefined) {
-    const text = (value || '').trim()
-    if (!text) return '-'
-    if (text.length >= 16) return text.slice(5, 16)
-    return text
+    return DetailWorkflowForm.normalizePhaseDate(value) || '-'
   }
 
   static formatWorkflowYearMonthDisplay(value: string | null | undefined) {
-    return DetailWorkflowForm.normalizeYearMonth(value) || '-'
+    return DetailWorkflowForm.normalizePhaseDate(value) || '-'
+  }
+
+  static formatWorkflowDateDisplay(value: string | null | undefined) {
+    return DetailWorkflowForm.normalizePhaseDate(value) || '-'
   }
 
   static formatModelWeight(value: number | null | undefined) {

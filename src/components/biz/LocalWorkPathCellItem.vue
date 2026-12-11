@@ -433,7 +433,12 @@ async function createPath(options?: { forceSwitch?: boolean }) {
       ? ProjectForm.normalizeLocalWorkPath(relativePath.value)
       : ''
 
-    const nextRelativePath = forceSwitch || !existingPath ? suggestedPath : existingPath
+    // 磁盘上尚未创建时，始终按当前项目名称重新生成路径，避免沿用改名前写入的旧相对路径
+    const preferSuggestedPath =
+      forceSwitch || !existingPath || existsOnDisk.value === false
+    const nextRelativePath = preferSuggestedPath
+      ? suggestedPath || existingPath
+      : existingPath
 
     if (!nextRelativePath) {
       ElMessage.error('无法根据系统配置生成路径，请检查路径组合规则')

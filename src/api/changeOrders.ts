@@ -20,6 +20,7 @@ export interface CreateChangeOrderPayload {
   title: string
   receivedDate: string
   content?: string
+  handler?: string
   projectNos?: string[]
   primaryFiles?: PdfUploadPayload[]
 }
@@ -29,6 +30,7 @@ export interface UpdateChangeOrderPayload {
   title?: string
   receivedDate?: string
   content?: string
+  handler?: string
   projectNos?: string[]
   primaryFiles?: PdfUploadPayload[]
   removedPrimaryIds?: string[]

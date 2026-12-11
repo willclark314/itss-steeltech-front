@@ -23,6 +23,7 @@ import type { ContactAttachment, ContactFormType, ContactRecord } from '@/models
 import { ProjectForm } from '@/models/biz/project'
 import { ProjectWorkPath } from '@/models/biz/ProjectWorkPath'
 import { buildProjectRouteQuery, resolveContactPath, resolveProjectLinkFromContact } from '@/models/biz/navigation'
+import ContactFormDetailPanel from '@/components/biz/ContactFormDetailPanel.vue'
 import ContactFormTable from '@/components/biz/ContactFormTable.vue'
 import TagSelect from '@/components/biz/TagSelect.vue'
 
@@ -41,7 +42,10 @@ const router = useRouter()
 
 const tableRef = ref<InstanceType<typeof ContactFormTable>>()
 const highlightedContactId = ref('')
+type ContactDialogMode = 'create' | 'view' | 'edit'
 const dialogVisible = ref(false)
+const dialogMode = ref<ContactDialogMode>('create')
+const viewingRecord = ref<ContactRecord | null>(null)
 const editingId = ref<string | null>(null)
 const editingIsChild = ref(false)
 const originalParentId = ref('')
@@ -79,7 +83,16 @@ const projectCreateFormRules = {
   name: ProjectForm.FORM_RULES.name,
 }
 
-const dialogTitle = computed(() => (editingId.value ? '编辑联系单' : '新建联系单'))
+const dialogTitle = computed(() => {
+  if (dialogMode.value === 'create' || !editingId.value) return '新建联系单'
+  const displayId = viewingRecord.value
+    ? ContactForm.formatDisplayRecord(viewingRecord.value)
+    : editingId.value
+  if (dialogMode.value === 'view') return `联系单详情 · ${displayId}`
+  return `编辑联系单 · ${displayId}`
+})
+
+const showDialogModeSwitch = computed(() => Boolean(editingId.value))
 
 const searchForm = reactive({
   keyword: '',
@@ -186,6 +199,8 @@ const showPageDropOverlay = computed(
 )
 
 async function openCreateDialogWithAttachments(files: File[]) {
+  dialogMode.value = 'create'
+  viewingRecord.value = null
   editingId.value = null
   resetForm()
   try {
@@ -202,6 +217,22 @@ async function openCreateDialogWithAttachments(files: File[]) {
   }
 
   dialogVisible.value = true
+}
+
+async function handleDetailViewParent(parentId: string) {
+  const normalized = (parentId || '').trim()
+  if (!normalized) return
+  const parentInList = filteredData.value.find((item) => item.id === normalized)
+  if (parentInList) {
+    await openViewDialog(parentInList)
+    return
+  }
+  try {
+    const parent = await fetchContact(normalized)
+    await openViewDialog(parent)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '加载被追加联系单失败')
+  }
 }
 
 async function openChildDialog(parent: ContactRecord, files: File[] = []) {
@@ -235,7 +266,22 @@ function getRelationMeta(row: ContactRecord) {
 }
 
 function hasFileDrag(event: DragEvent) {
-  return event.dataTransfer?.types.includes('Files')
+  const transfer = event.dataTransfer
+  if (!transfer) return false
+  const list = Array.from(transfer.types as ArrayLike<string>)
+  // Chrome/Edge: Files；Firefox: application/x-moz-file；部分客户端拖入阶段 types 可能为空
+  if (
+    list.includes('Files') ||
+    list.includes('application/x-moz-file') ||
+    list.includes('public.file-url')
+  ) {
+    return true
+  }
+  if (!list.length) {
+    const allowed = transfer.effectAllowed || ''
+    return allowed === 'all' || allowed === 'copy' || allowed === 'copyMove' || allowed === 'uninitialized'
+  }
+  return false
 }
 
 function resetDragState() {
@@ -244,11 +290,19 @@ function resetDragState() {
   primaryPdfDropTargetId.value = ''
 }
 
-function handlePageDragEnter(event: DragEvent) {
+function acceptPageFileDrag(event: DragEvent) {
+  if (isAnyDialogOpen.value) return false
+  if (!hasFileDrag(event)) return false
   event.preventDefault()
-  if (isAnyDialogOpen.value) return
-  if (!hasFileDrag(event)) return
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
   isDraggingPdf.value = true
+  return true
+}
+
+function handlePageDragEnter(event: DragEvent) {
+  acceptPageFileDrag(event)
 }
 
 function handlePageDragLeave(event: DragEvent) {
@@ -257,8 +311,25 @@ function handlePageDragLeave(event: DragEvent) {
     return
   }
   const pageEl = contactPageRef.value
+  if (!pageEl) {
+    resetDragState()
+    return
+  }
   const related = event.relatedTarget as Node | null
-  if (related && pageEl?.contains(related)) return
+  if (related && pageEl.contains(related)) return
+  // 部分浏览器在子元素间移动时 relatedTarget 为 null，用坐标判断是否仍在页面内
+  if (!related) {
+    const { clientX, clientY } = event
+    const rect = pageEl.getBoundingClientRect()
+    if (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      return
+    }
+  }
   resetDragState()
 }
 
@@ -282,8 +353,7 @@ function handleWindowDragLeave(event: DragEvent) {
 }
 
 function handlePageDragOver(event: DragEvent) {
-  event.preventDefault()
-  if (isAnyDialogOpen.value) return
+  acceptPageFileDrag(event)
 }
 
 let appendSearchTimer: ReturnType<typeof setTimeout> | undefined
@@ -805,6 +875,8 @@ onUnmounted(() => {
 })
 
 function openCreateDialog() {
+  dialogMode.value = 'create'
+  viewingRecord.value = null
   editingId.value = null
   editingIsChild.value = false
   originalParentId.value = ''
@@ -816,8 +888,9 @@ function openCreateDialog() {
   dialogVisible.value = true
 }
 
-async function openEditDialog(row: ContactRecord) {
+async function prepareContactDialog(row: ContactRecord) {
   editingId.value = row.id
+  viewingRecord.value = ContactForm.cloneRecord(row)
   editingIsChild.value =
     Boolean(row.parentId) || (row.relationType != null && row.relationType !== 'primary')
   originalParentId.value = row.parentId || ''
@@ -825,18 +898,76 @@ async function openEditDialog(row: ContactRecord) {
   removedAttachmentIdsInSession.value = new Set()
   Object.assign(form, ContactForm.createFormFromRecord(row))
   originalContactType.value = form.contactType
-  const projectKey = ContactForm.resolveRememberProjectKey(row.projectNos, row.id)
-  if (ContactForm.isProcessingFormId(row.id)) {
+  const formNo = ContactForm.getFormNo(row)
+  const projectKey = ContactForm.resolveRememberProjectKey(row.projectNos, formNo)
+  if (ContactForm.isProcessingFormId(formNo)) {
     lastFormalContactId.value = ContactForm.loadRememberedContactId(projectKey)
   } else {
-    lastFormalContactId.value = row.id
-    if (projectKey) ContactForm.saveRememberedContactId(projectKey, row.id)
+    lastFormalContactId.value = formNo
+    if (projectKey) ContactForm.saveRememberedContactId(projectKey, formNo)
   }
   appendSearchQuery.value = ''
   if (form.parentId) {
     await seedEditParentOption(form.parentId)
   }
+}
+
+async function openViewDialog(row: ContactRecord) {
+  // 先同步打开，避免 await 期间无反馈；并防止上一次 @closed 清掉本次状态
+  viewingRecord.value = ContactForm.cloneRecord(row)
+  editingId.value = row.id
+  dialogMode.value = 'view'
   dialogVisible.value = true
+  try {
+    await prepareContactDialog(row)
+    dialogMode.value = 'view'
+    viewingRecord.value = ContactForm.cloneRecord(row)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '打开联系单详情失败')
+  }
+}
+
+async function openEditDialog(row: ContactRecord) {
+  viewingRecord.value = ContactForm.cloneRecord(row)
+  editingId.value = row.id
+  dialogMode.value = 'edit'
+  dialogVisible.value = true
+  try {
+    await prepareContactDialog(row)
+    dialogMode.value = 'edit'
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '打开联系单编辑失败')
+  }
+}
+
+async function openViewParentDialog(row: ContactRecord) {
+  const parentId = (row.parentId || '').trim()
+  if (!parentId) return
+
+  const parentInList = filteredData.value.find((item) => item.id === parentId)
+  if (parentInList) {
+    await openViewDialog(parentInList)
+    return
+  }
+
+  try {
+    const parent = await fetchContact(parentId)
+    await openViewDialog(parent)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '加载被追加联系单失败')
+  }
+}
+
+function switchDialogMode(mode: 'view' | 'edit') {
+  if (!editingId.value || !viewingRecord.value) return
+  if (mode === 'edit') {
+    Object.assign(form, ContactForm.createFormFromRecord(viewingRecord.value))
+    dialogMode.value = 'edit'
+    return
+  }
+  Object.assign(form, ContactForm.createFormFromRecord(viewingRecord.value))
+  formRef.value?.clearValidate()
+  dialogMode.value = 'view'
 }
 
 function resetForm() {
@@ -845,6 +976,10 @@ function resetForm() {
 }
 
 function handleDialogClose() {
+  // 关闭动画结束前若已重新打开，勿清空新状态
+  if (dialogVisible.value) return
+  dialogMode.value = 'create'
+  viewingRecord.value = null
   editingId.value = null
   editingIsChild.value = false
   originalParentId.value = ''
@@ -1018,6 +1153,12 @@ async function handleSubmit() {
   try {
     if (editingId.value) {
       const oldId = editingId.value
+      const previousFormNo = ContactForm.getFormNo(
+        filteredData.value.find((item) => item.id === oldId) || {
+          id: oldId,
+          formNo: form.id,
+        },
+      )
       const updatePayload: Parameters<typeof updateContact>[1] = {
         title: form.title,
         receivedDate: form.receivedDate,
@@ -1027,22 +1168,22 @@ async function handleSubmit() {
         tagIds: [...form.tagIds],
       }
       if (form.contactType === 'processing') {
-        // 编辑时改为加工单：后端会把普通单号重命名为 加工单-{项目号}，并重算项目 isJiagongdan
-        if (!ContactForm.isProcessingFormId(oldId)) {
-          updatePayload.id = ContactForm.JIAGONGDAN_DEFAULT_ID
+        // 编辑时改为加工单：后端改写 form_no 为 加工单-{项目号}，并重算项目 isJiagongdan
+        if (!ContactForm.isProcessingFormId(previousFormNo)) {
+          updatePayload.formNo = ContactForm.JIAGONGDAN_DEFAULT_ID
         }
       } else {
-        const nextId = form.id?.trim() ?? ''
-        if (!nextId) {
+        const nextFormNo = form.id?.trim() ?? ''
+        if (!nextFormNo) {
           ElMessage.warning('请填写联系单号')
           return
         }
-        if (ContactForm.isProcessingFormId(nextId)) {
+        if (ContactForm.isProcessingFormId(nextFormNo)) {
           ElMessage.warning('联系单号不能使用加工单格式，请填写正式联系单号')
           return
         }
-        // 加工单 → 联系单：必须带上新单号，后端才会把 加工单-{项目号} 改写掉
-        updatePayload.id = nextId
+        // 加工单 → 联系单 / 改号：只改业务编号，内部 id 不变
+        updatePayload.formNo = nextFormNo
       }
       if (form.linkage === 'append') {
         const parentId = form.parentId?.trim() ?? ''
@@ -1079,22 +1220,21 @@ async function handleSubmit() {
         updatePayload.supplementFiles = await ContactForm.uploadFilesFromList(newAttachmentFiles)
       }
       const updated = await updateContact(oldId, updatePayload)
+      const updatedFormNo = ContactForm.getFormNo(updated)
       const projectKey = ContactForm.resolveRememberProjectKey(
         updated.projectNos || form.projectNos,
-        updated.id,
+        updatedFormNo,
       )
       if (form.contactType === 'contact') {
-        rememberFormalContactId(updated.id)
-      } else if (!ContactForm.isProcessingFormId(oldId)) {
-        rememberFormalContactId(oldId)
+        rememberFormalContactId(updatedFormNo)
+      } else if (!ContactForm.isProcessingFormId(previousFormNo)) {
+        rememberFormalContactId(previousFormNo)
       } else if (lastFormalContactId.value && projectKey) {
         ContactForm.saveRememberedContactId(projectKey, lastFormalContactId.value)
       }
       const linkageChanged = 'parentId' in updatePayload
-      if (oldId !== updated.id || attachmentChanged || linkageChanged) {
-        if (highlightedContactId.value === oldId && oldId !== updated.id) {
-          highlightedContactId.value = updated.id
-        }
+      const formNoChanged = updatedFormNo !== previousFormNo
+      if (formNoChanged || attachmentChanged || linkageChanged) {
         const activeFilters = getFilters()
         clearFilterCache(activeFilters)
         await loadPage(page.value, activeFilters, true)
@@ -1257,9 +1397,9 @@ function openAppendChildDialog(row: ContactRecord) {
   <div
     ref="contactPageRef"
     class="contact-page"
-    @dragenter="handlePageDragEnter"
+    @dragenter.capture="handlePageDragEnter"
     @dragleave="handlePageDragLeave"
-    @dragover="handlePageDragOver"
+    @dragover.capture="handlePageDragOver"
     @drop="handlePageDrop"
   >
   <el-card shadow="never" class="biz-page-card">
@@ -1306,6 +1446,8 @@ function openAppendChildDialog(row: ContactRecord) {
         :loading="loading"
         :highlighted-contact-id="highlightedContactId"
         :known-project-nos="knownProjectNos"
+        @view-contact="openViewDialog"
+        @view-parent="openViewParentDialog"
         @edit="openEditDialog"
         @append="openAppendChildDialog"
         @cancel="handleCancel"
@@ -1403,199 +1545,243 @@ function openAppendChildDialog(row: ContactRecord) {
 
   <el-dialog
     v-model="dialogVisible"
-    :title="dialogTitle"
-    :width="editingId ? '600px' : '560px'"
+    width="1280px"
+    append-to-body
     destroy-on-close
+    class="contact-form-dialog"
     @closed="handleDialogClose"
   >
-    <el-form ref="formRef" :model="form" :rules="formRules" label-width="100px">
-      <el-form-item v-if="editingId" label="关联方式">
-        <el-radio-group v-model="form.linkage" @change="handleLinkageChange">
-          <el-radio value="independent">独立联系单</el-radio>
-          <el-radio value="append">追加联系单</el-radio>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item v-if="isEditingAppend" label="主单">
-        <el-select
-          v-model="form.parentId"
-          filterable
-          clearable
-          :filter-method="filterAppendTargets"
-          placeholder="输入单号、项目号或联系主题搜索主单"
-          style="width: 100%"
-          no-data-text="未找到匹配的联系单"
+    <template #header>
+      <div class="contact-dialog-header">
+        <span class="contact-dialog-header__title">{{ dialogTitle }}</span>
+        <el-radio-group
+          v-if="showDialogModeSwitch"
+          :model-value="dialogMode"
+          size="small"
+          class="contact-dialog-mode-switch"
+          @change="(value) => switchDialogMode(value === 'edit' ? 'edit' : 'view')"
         >
-          <el-option
-            v-for="item in editParentOptions"
-            :key="item.id"
-            :label="formatContactOptionLabel(item)"
-            :value="item.id"
+          <el-radio-button value="view">详情</el-radio-button>
+          <el-radio-button value="edit">编辑</el-radio-button>
+        </el-radio-group>
+      </div>
+    </template>
+
+    <ContactFormDetailPanel
+      v-if="dialogMode === 'view' && viewingRecord"
+      :record="viewingRecord"
+      @view-parent="handleDetailViewParent"
+    />
+
+    <el-form
+      v-if="dialogMode !== 'view'"
+      ref="formRef"
+      :model="form"
+      :rules="formRules"
+      label-width="100px"
+      class="contact-form-book"
+    >
+      <div class="contact-form-book__page contact-form-book__page--left">
+        <el-form-item v-if="editingId" label="关联方式">
+          <el-radio-group v-model="form.linkage" @change="handleLinkageChange">
+            <el-radio value="independent">独立联系单</el-radio>
+            <el-radio value="append">追加联系单</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="isEditingAppend" label="主单">
+          <el-select
+            v-model="form.parentId"
+            filterable
+            clearable
+            :filter-method="filterAppendTargets"
+            placeholder="输入单号、项目号或联系主题搜索主单"
+            style="width: 100%"
+            no-data-text="未找到匹配的联系单"
           >
-            <div class="append-option">
-              <span class="append-option__main">{{ formatContactOptionLabel(item) }}</span>
-              <span v-if="item.projectNos?.length" class="append-option__sub">
-                项目号：{{ item.projectNos.join('、') }}
-              </span>
+            <el-option
+              v-for="item in editParentOptions"
+              :key="item.id"
+              :label="formatContactOptionLabel(item)"
+              :value="item.id"
+            >
+              <div class="append-option">
+                <span class="append-option__main">{{ formatContactOptionLabel(item) }}</span>
+                <span v-if="item.projectNos?.length" class="append-option__sub">
+                  项目号：{{ item.projectNos.join('、') }}
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+          <p v-if="selectedEditParent" class="append-target-preview">
+            将作为「{{ formatContactOptionLabel(selectedEditParent) }}」的追加联系单
+          </p>
+        </el-form-item>
+        <el-form-item v-if="isEditingAppend" label="单据类型">
+          <el-radio-group v-model="form.relationType">
+            <el-radio
+              v-for="item in relationTypeOptions"
+              :key="item.value"
+              :value="item.value"
+            >
+              {{ item.label }}
+            </el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="联系单类型">
+          <el-radio-group v-model="form.contactType" @change="handleContactTypeChange">
+            <el-radio
+              v-for="item in contactFormTypeOptions"
+              :key="item.value"
+              :value="item.value"
+            >
+              {{ item.label }}
+            </el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="form.contactType !== 'processing'" label="联系单号" prop="id">
+          <el-input v-model="form.id" placeholder="请输入联系单号" />
+        </el-form-item>
+        <el-form-item label="联系主题" prop="title">
+          <el-input v-model="form.title" placeholder="请输入联系主题" />
+        </el-form-item>
+        <el-form-item
+          label="项目号"
+          :prop="form.contactType === 'processing' ? 'projectNos' : undefined"
+        >
+          <el-select
+            v-model="form.projectNos"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            :placeholder="
+              form.contactType === 'processing'
+                ? '加工单以项目号定位，请填写项目号'
+                : '请输入项目号，可添加多个'
+            "
+            style="width: 100%"
+          />
+          <div v-if="form.contactType === 'processing'" class="upload-tip">
+            加工单无联系单号，列表中显示为「加工单(项目号)」
+          </div>
+        </el-form-item>
+        <el-form-item label="标签">
+          <TagSelect v-model="form.tagIds" />
+        </el-form-item>
+        <el-form-item label="收单日期" prop="receivedDate">
+          <el-date-picker
+            v-model="form.receivedDate"
+            type="date"
+            placeholder="选择收单日期"
+            value-format="YYYY-MM-DD"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="紧急程度">
+          <el-radio-group v-model="form.urgency">
+            <el-radio value="普通">普通</el-radio>
+            <el-radio value="紧急">紧急</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="正文 PDF">
+          <div class="primary-pdf-editor">
+            <el-upload
+              v-model:file-list="form.primaryPdfList"
+              class="attachment-upload"
+              accept=".pdf,application/pdf"
+              :limit="1"
+              :auto-upload="false"
+              :on-change="handlePrimaryPdfChange"
+              :on-remove="handlePrimaryPdfRemove"
+            >
+              <el-button type="primary" plain>
+                {{ editingId ? '上传新版本' : '选择正文 PDF' }}
+              </el-button>
+              <template v-if="editingId" #tip>
+                <div class="upload-tip">上传后将作为当前版本，历史版本仍可查看</div>
+              </template>
+            </el-upload>
+            <div
+              v-if="editingId && form.primaryPdfVersions?.length"
+              class="pdf-version-list"
+            >
+              <div class="pdf-version-list__title">历史版本</div>
+              <div
+                v-for="version in form.primaryPdfVersions"
+                :key="version.id"
+                class="pdf-version-item"
+              >
+                <el-tag v-if="version.isCurrent" size="small" type="success">当前</el-tag>
+                <span class="pdf-version-item__label">
+                  v{{ version.version }} · {{ version.name }}
+                </span>
+                <span class="pdf-version-item__date">
+                  {{ ContactForm.toDateOnly(version.createdAt) }}
+                </span>
+                <el-button
+                  v-if="version.url"
+                  type="primary"
+                  link
+                  @click="openAttachment(version)"
+                >
+                  查看
+                </el-button>
+              </div>
             </div>
-          </el-option>
-        </el-select>
-        <p v-if="selectedEditParent" class="append-target-preview">
-          将作为「{{ formatContactOptionLabel(selectedEditParent) }}」的追加联系单
-        </p>
-      </el-form-item>
-      <el-form-item v-if="isEditingAppend" label="单据类型">
-        <el-radio-group v-model="form.relationType">
-          <el-radio
-            v-for="item in relationTypeOptions"
-            :key="item.value"
-            :value="item.value"
-          >
-            {{ item.label }}
-          </el-radio>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item label="联系单类型">
-        <el-radio-group v-model="form.contactType" @change="handleContactTypeChange">
-          <el-radio
-            v-for="item in contactFormTypeOptions"
-            :key="item.value"
-            :value="item.value"
-          >
-            {{ item.label }}
-          </el-radio>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item v-if="form.contactType !== 'processing'" label="联系单号" prop="id">
-        <el-input v-model="form.id" placeholder="请输入联系单号" />
-      </el-form-item>
-      <el-form-item label="联系主题" prop="title">
-        <el-input v-model="form.title" placeholder="请输入联系主题" />
-      </el-form-item>
-      <el-form-item
-        label="项目号"
-        :prop="form.contactType === 'processing' ? 'projectNos' : undefined"
-      >
-        <el-select
-          v-model="form.projectNos"
-          multiple
-          filterable
-          allow-create
-          default-first-option
-          :placeholder="
-            form.contactType === 'processing'
-              ? '加工单以项目号定位，请填写项目号'
-              : '请输入项目号，可添加多个'
-          "
-          style="width: 100%"
-        />
-        <div v-if="form.contactType === 'processing'" class="upload-tip">
-          加工单无联系单号，列表中显示为「加工单(项目号)」
-        </div>
-      </el-form-item>
-      <el-form-item label="标签">
-        <TagSelect v-model="form.tagIds" />
-      </el-form-item>
-      <el-form-item label="收单日期" prop="receivedDate">
-        <el-date-picker
-          v-model="form.receivedDate"
-          type="date"
-          placeholder="选择收单日期"
-          value-format="YYYY-MM-DD"
-          style="width: 100%"
-        />
-      </el-form-item>
-      <el-form-item label="紧急程度">
-        <el-radio-group v-model="form.urgency">
-          <el-radio value="普通">普通</el-radio>
-          <el-radio value="紧急">紧急</el-radio>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item label="联系内容" prop="content">
-        <el-input
-          v-model="form.content"
-          type="textarea"
-          :rows="4"
-          placeholder="请输入联系内容（可留空或填写“无”）"
-        />
-      </el-form-item>
-      <el-form-item label="正文 PDF">
-        <div class="primary-pdf-editor">
+          </div>
+        </el-form-item>
+      </div>
+
+      <div class="contact-form-book__page contact-form-book__page--right">
+        <el-form-item label="联系内容" prop="content">
+          <el-input
+            v-model="form.content"
+            type="textarea"
+            :rows="8"
+            placeholder="请输入联系内容（可留空或填写“无”）"
+          />
+        </el-form-item>
+        <el-form-item label="追加附件">
           <el-upload
-            v-model:file-list="form.primaryPdfList"
+            v-model:file-list="form.attachmentList"
             class="attachment-upload"
-            accept=".pdf,application/pdf"
-            :limit="1"
+            drag
+            multiple
             :auto-upload="false"
-            :on-change="handlePrimaryPdfChange"
-            :on-remove="handlePrimaryPdfRemove"
+            :on-change="handleAttachmentChange"
+            :on-remove="handleAttachmentRemove"
           >
-            <el-button type="primary" plain>
-              {{ editingId ? '上传新版本' : '选择正文 PDF' }}
-            </el-button>
-            <template v-if="editingId" #tip>
-              <div class="upload-tip">上传后将作为当前版本，历史版本仍可查看</div>
+            <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
+            <div class="el-upload__text">
+              将文件拖到此处，或<em>点击选择</em>
+            </div>
+            <template #tip>
+              <div class="upload-tip">
+                {{
+                  editingId
+                    ? '可追加或移除附件；文件先在本地暂存，保存联系单时再上传'
+                    : '追加附件为补充材料；文件先在本地暂存，提交联系单时再上传'
+                }}
+              </div>
             </template>
           </el-upload>
-          <div
-            v-if="editingId && form.primaryPdfVersions?.length"
-            class="pdf-version-list"
-          >
-            <div class="pdf-version-list__title">历史版本</div>
-            <div
-              v-for="version in form.primaryPdfVersions"
-              :key="version.id"
-              class="pdf-version-item"
-            >
-              <el-tag v-if="version.isCurrent" size="small" type="success">当前</el-tag>
-              <span class="pdf-version-item__label">
-                v{{ version.version }} · {{ version.name }}
-              </span>
-              <span class="pdf-version-item__date">
-                {{ ContactForm.toDateOnly(version.createdAt) }}
-              </span>
-              <el-button
-                v-if="version.url"
-                type="primary"
-                link
-                @click="openAttachment(version)"
-              >
-                查看
-              </el-button>
-            </div>
-          </div>
-        </div>
-      </el-form-item>
-      <el-form-item label="追加附件">
-        <el-upload
-          v-model:file-list="form.attachmentList"
-          class="attachment-upload"
-          drag
-          multiple
-          :auto-upload="false"
-          :on-change="handleAttachmentChange"
-          :on-remove="handleAttachmentRemove"
-        >
-          <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-          <div class="el-upload__text">
-            将文件拖到此处，或<em>点击选择</em>
-          </div>
-          <template #tip>
-            <div class="upload-tip">
-              {{
-                editingId
-                  ? '可追加或移除附件；文件先在本地暂存，保存联系单时再上传'
-                  : '追加附件为补充材料；文件先在本地暂存，提交联系单时再上传'
-              }}
-            </div>
-          </template>
-        </el-upload>
-      </el-form-item>
+        </el-form-item>
+      </div>
     </el-form>
     <template #footer>
-      <el-button @click="dialogVisible = false">取消</el-button>
-      <el-button type="primary" @click="handleSubmit">
-        {{ editingId ? '保存' : '提交' }}
-      </el-button>
+      <template v-if="dialogMode === 'view'">
+        <el-button @click="dialogVisible = false">关闭</el-button>
+        <el-button type="primary" @click="switchDialogMode('edit')">编辑</el-button>
+      </template>
+      <template v-else-if="dialogMode === 'edit'">
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button @click="switchDialogMode('view')">详情</el-button>
+        <el-button type="primary" @click="handleSubmit">保存</el-button>
+      </template>
+      <template v-else>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="handleSubmit">提交</el-button>
+      </template>
     </template>
   </el-dialog>
 
@@ -1814,6 +2000,61 @@ function openAppendChildDialog(row: ContactRecord) {
   margin-top: 16px;
 }
 
+.contact-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding-right: 28px;
+  box-sizing: border-box;
+}
+
+.contact-dialog-header__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-dialog-mode-switch {
+  flex-shrink: 0;
+}
+
+.contact-dialog-mode-switch :deep(.el-radio-button__inner) {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.contact-form-book {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  min-height: 420px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--el-bg-color);
+}
+
+.contact-form-book__page {
+  min-width: 0;
+  padding: 16px 18px 8px;
+}
+
+.contact-form-book__page--left {
+  border-right: 1px solid var(--el-border-color-lighter);
+  background: color-mix(in srgb, var(--el-fill-color-blank) 88%, var(--el-color-primary-light-9));
+}
+
+.contact-form-book__page--right {
+  background: var(--el-fill-color-blank);
+}
+
 .append-target-preview {
   margin: 8px 0 0;
   font-size: 12px;
@@ -1910,5 +2151,11 @@ function openAppendChildDialog(row: ContactRecord) {
   flex-shrink: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+</style>
+
+<style>
+.contact-form-dialog.el-dialog {
+  width: min(1280px, 96vw) !important;
 }
 </style>

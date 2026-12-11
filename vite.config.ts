@@ -26,6 +26,17 @@ export default defineConfig(({ mode }) => {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
     },
+    build: {
+      // element-plus 整包体积较大；500kB 默认阈值会产生噪音警告
+      chunkSizeWarningLimit: 1500,
+      rolldownOptions: {
+        // @vueuse/core@14.3.0 残留无效 PURE 注释；已 override 到 14.4.0，此处再兜底忽略
+        onLog(level, log, handler) {
+          if (log.code === 'INVALID_ANNOTATION') return
+          handler(level, log)
+        },
+      },
+    },
     server: {
       port: 5173,
       open: false,

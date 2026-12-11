@@ -29,6 +29,8 @@ const attachmentDropTargetId = defineModel<string>('attachmentDropTargetId', { d
 const primaryPdfDropTargetId = defineModel<string>('primaryPdfDropTargetId', { default: '' })
 
 const emit = defineEmits<{
+  'view-contact': [row: ContactRecord]
+  'view-parent': [row: ContactRecord]
   edit: [row: ContactRecord]
   append: [row: ContactRecord]
   cancel: [row: ContactRecord]
@@ -39,6 +41,11 @@ const emit = defineEmits<{
   'primary-pdf-invalid-drop': [row: ContactRecord]
   'received-date-updated': [contact: ContactRecord]
 }>()
+
+function handleViewContact(row: ContactRecord, event?: Event) {
+  event?.stopPropagation()
+  emit('view-contact', row)
+}
 
 const tableRef = ref()
 const savingReceivedDateKey = ref('')
@@ -54,6 +61,20 @@ function getProjectLinks(row: ContactRecord): ProjectLink[] {
 function getRelationMeta(row: ContactRecord) {
   const type = row.relationType || 'primary'
   return relationTypeMap[type]
+}
+
+function isAppendedRow(row: ContactRecord) {
+  return Boolean(row.parentId) || ((row.sortOrder ?? 0) > 0 && row.relationType !== 'primary')
+}
+
+function resolveParentDisplay(row: ContactRecord) {
+  const parentFormNo = (row.parentFormNo || '').trim()
+  if (parentFormNo) {
+    return ContactForm.formatDisplayId(parentFormNo, row.projectNos?.[0])
+  }
+  const parent = props.data.find((item) => item.id === row.parentId)
+  if (parent) return ContactForm.formatDisplayRecord(parent)
+  return row.parentId || '-'
 }
 
 function getProjectTagType(link: ProjectLink) {
@@ -95,7 +116,21 @@ function getRowClassName({ row }: { row: ContactRecord }) {
 }
 
 function hasFileDrag(event: DragEvent) {
-  return event.dataTransfer?.types.includes('Files')
+  const transfer = event.dataTransfer
+  if (!transfer) return false
+  const list = Array.from(transfer.types as ArrayLike<string>)
+  if (
+    list.includes('Files') ||
+    list.includes('application/x-moz-file') ||
+    list.includes('public.file-url')
+  ) {
+    return true
+  }
+  if (!list.length) {
+    const allowed = transfer.effectAllowed || ''
+    return allowed === 'all' || allowed === 'copy' || allowed === 'copyMove' || allowed === 'uninitialized'
+  }
+  return false
 }
 
 function handleAttachmentDragOver(event: DragEvent, row: ContactRecord) {
@@ -190,9 +225,44 @@ async function handleReceivedDateChange(row: ContactRecord, dateOnly: string) {
     <el-table-column label="联系单号" width="220" class-name="tag-column contact-id-column">
       <template #default="{ row }">
         <div class="contact-id-cell" :class="{ 'is-child': (row.sortOrder ?? 0) > 0 }">
-          <OverflowTooltip :content="ContactForm.formatDisplayId(row.id, row.projectNos?.[0])">
-            <el-tag :type="getRelationMeta(toContactRecord(row)).type" size="small" class="cell-tag">
-              {{ ContactForm.formatDisplayId(row.id, row.projectNos?.[0]) }}
+          <el-tooltip
+            v-if="isAppendedRow(toContactRecord(row))"
+            placement="top"
+            :show-after="200"
+            :enterable="true"
+          >
+            <template #content>
+              <div class="parent-contact-tooltip">
+                <div class="parent-contact-tooltip__label">被追加单号</div>
+                <div
+                  class="parent-contact-tooltip__item"
+                  @click.stop="emit('view-parent', toContactRecord(row))"
+                >
+                  {{ resolveParentDisplay(toContactRecord(row)) }}
+                </div>
+              </div>
+            </template>
+            <span
+              class="contact-id-tooltip-trigger"
+              @click="handleViewContact(toContactRecord(row), $event)"
+            >
+              <el-tag
+                :type="getRelationMeta(toContactRecord(row)).type"
+                size="small"
+                class="cell-tag cell-tag--clickable"
+              >
+                {{ ContactForm.formatDisplayRecord(toContactRecord(row)) }}
+              </el-tag>
+            </span>
+          </el-tooltip>
+          <OverflowTooltip v-else :content="ContactForm.formatDisplayRecord(toContactRecord(row))">
+            <el-tag
+              :type="getRelationMeta(toContactRecord(row)).type"
+              size="small"
+              class="cell-tag cell-tag--clickable"
+              @click="handleViewContact(toContactRecord(row), $event)"
+            >
+              {{ ContactForm.formatDisplayRecord(toContactRecord(row)) }}
             </el-tag>
           </OverflowTooltip>
           <el-tag v-if="getRelationMeta(toContactRecord(row)).label !== '主单'" size="small" class="cell-tag relation-tag" :type="getRelationMeta(toContactRecord(row)).type">
@@ -313,6 +383,29 @@ async function handleReceivedDateChange(row: ContactRecord, dateOnly: string) {
 }
 
 .project-no-tooltip .project-no-tooltip-item:hover {
+  text-decoration: underline;
+}
+
+.contact-id-tooltip-trigger {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.parent-contact-tooltip__label {
+  margin-bottom: 4px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.parent-contact-tooltip__item {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.parent-contact-tooltip__item:hover {
   text-decoration: underline;
 }
 

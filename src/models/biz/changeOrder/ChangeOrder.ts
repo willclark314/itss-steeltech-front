@@ -19,6 +19,8 @@ export interface ChangeOrderRecord {
   projectNos: string[]
   receivedDate: string
   content: string
+  /** 经办人 */
+  handler: string
   /** 当前正文文件列表（可多个） */
   primaryPdfs: ChangeOrderAttachment[]
   /** 兼容：取当前正文列表第一项 */
@@ -34,6 +36,8 @@ export interface ChangeOrderFormData {
   projectNos: string[]
   receivedDate: string
   content: string
+  /** 经办人 */
+  handler: string
   /** 正文文件（已有 + 待上传） */
   primaryPdfList: UploadUserFile[]
   primaryPdfVersions?: ChangeOrderAttachment[]
@@ -57,6 +61,9 @@ export class ChangeOrder {
       { max: 256, message: '变更主题不能超过 256 个字符', trigger: 'blur' },
     ],
     receivedDate: [],
+    handler: [
+      { max: 64, message: '经办人不能超过 64 个字符', trigger: 'blur' },
+    ],
     content: [
       { max: 5000, message: '变更内容不能超过 5000 字', trigger: 'blur' },
     ],
@@ -69,6 +76,9 @@ export class ChangeOrder {
       { max: 256, message: '变更主题不能超过 256 个字符', trigger: 'blur' },
     ],
     receivedDate: [],
+    handler: [
+      { max: 64, message: '经办人不能超过 64 个字符', trigger: 'blur' },
+    ],
     content: [
       { max: 5000, message: '变更内容不能超过 5000 字', trigger: 'blur' },
     ],
@@ -81,6 +91,7 @@ export class ChangeOrder {
       projectNos: [],
       receivedDate: '',
       content: '',
+      handler: '',
       primaryPdfList: [],
       primaryPdfVersions: [],
     }
@@ -103,6 +114,7 @@ export class ChangeOrder {
       projectNos: [...record.projectNos],
       receivedDate: record.receivedDate,
       content: record.content,
+      handler: record.handler || '',
       primaryPdfList: ChangeOrder.existingAttachmentsToFileList(ChangeOrder.getCurrentPrimaryPdfs(record)),
       primaryPdfVersions: ChangeOrder.getHistoricalPrimaryPdfs(record),
     }

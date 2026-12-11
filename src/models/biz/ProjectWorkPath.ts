@@ -6,7 +6,7 @@ export interface ProjectPathVariables {
   year: string
   year2: string
   projectNo: string
-  /** 项目号中的阿拉伯数字部分，如 AB25059 → 25059 */
+  /** 项目号数字段：AB25059 → 25059；AC26372-2 → 26372-2 */
   projectNoDigits: string
   projectName: string
   projectFolder: string
@@ -29,6 +29,9 @@ export class ProjectWorkPath {
   static extractProjectNoDigits(projectNo: string): string {
     const trimmed = projectNo.trim()
     const withoutPrefix = trimmed.replace(/^[A-Za-z]+/, '')
+    // 拆分后缀保留短横线：AC26372-2 → 26372-2（与 extractProjectNoCopyText 一致）
+    const hyphenMatch = withoutPrefix.match(/^(\d+-\d+)$/)
+    if (hyphenMatch) return hyphenMatch[1]
     if (withoutPrefix && /^\d+$/.test(withoutPrefix)) {
       return withoutPrefix
     }
@@ -88,9 +91,9 @@ export class ProjectWorkPath {
     return null
   }
 
-  static extractYearFromJiagongdanContactIds(contactFormIds?: string[]): string | null {
-    for (const id of contactFormIds || []) {
-      const match = (id || '').trim().match(/^BRD(\d{2})\d{4}C/i)
+  static extractYearFromJiagongdanContactIds(contactFormNos?: string[]): string | null {
+    for (const no of contactFormNos || []) {
+      const match = (no || '').trim().match(/^BRD(\d{2})\d{4}C/i)
       if (match?.[1]) {
         return `20${match[1]}`
       }
@@ -118,11 +121,16 @@ export class ProjectWorkPath {
 
   /** 深化/加工单归档目录按收单年份；设计组仍优先项目号年份。 */
   static extractArchiveYear(
-    project: Pick<ProjectRecord, 'projectNo' | 'receivedDate' | 'plannedStartDate' | 'contactFormIds'>,
+    project: Pick<
+      ProjectRecord,
+      'projectNo' | 'receivedDate' | 'plannedStartDate' | 'contactFormIds' | 'contactFormNos'
+    >,
     patternKey: keyof WorkPathPatternConfig | null,
   ): string {
     if (patternKey === 'detailJiagongdan') {
-      const yearFromContact = ProjectWorkPath.extractYearFromJiagongdanContactIds(project.contactFormIds)
+      const yearFromContact = ProjectWorkPath.extractYearFromJiagongdanContactIds(
+        ProjectForm.getContactFormNos(project as ProjectRecord),
+      )
       if (yearFromContact) return yearFromContact
     }
 
@@ -373,11 +381,17 @@ export class ProjectWorkPath {
 
   /** 仅按项目标志/名称/联系单号判断是否应为加工单归档（忽略已保存路径） */
   static expectsJiagongdanArchive(
-    project: Pick<ProjectRecord, 'name' | 'contactFormIds'> & { isJiagongdan?: boolean },
+    project: Pick<ProjectRecord, 'name' | 'contactFormIds'> & {
+      contactFormNos?: string[]
+      relatedProjects?: ProjectRecord['relatedProjects']
+      isJiagongdan?: boolean
+    },
   ) {
     if (project.isJiagongdan) return true
     if ((project.name || '').includes('加工单') || (project.name || '').includes('甲供')) return true
-    return (project.contactFormIds || []).some((id) => ContactForm.isProcessingFormId(id))
+    return ProjectForm.getContactFormNos(project as ProjectRecord).some((no) =>
+      ContactForm.isProcessingFormId(no),
+    )
   }
 
   /** 根据相对路径判断归档类别（用于悬停提示） */

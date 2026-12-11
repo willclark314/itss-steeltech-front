@@ -9,9 +9,18 @@ import { fetchProjectList } from '@/api/projects'
 import { usePaginatedListCache } from '@/composables/usePaginatedListCache'
 import { PAGE_SIZE_OPTIONS } from '@/constants/pagination'
 import { useProjectNoLookup } from '@/composables/useProjectNoLookup'
+import { usePersonnelCache } from '@/composables/usePersonnelCache'
 import { ChangeOrder } from '@/models/biz/changeOrder'
 import type { ChangeOrderAttachment, ChangeOrderRecord } from '@/models/biz/changeOrder'
 import ChangeOrderBrowseTable from '@/components/biz/ChangeOrderBrowseTable.vue'
+
+const { personnelOptions: personnelList, loadActivePersonnel } = usePersonnelCache()
+const personnelOptions = computed(() =>
+  personnelList.value.map((person) => ({
+    label: person.name,
+    value: person.name,
+  })),
+)
 
 const isDraggingPdf = ref(false)
 const primaryPdfDropTargetId = ref('')
@@ -238,6 +247,7 @@ async function handleSubmit() {
         title: form.title,
         receivedDate: form.receivedDate,
         content: form.content,
+        handler: form.handler?.trim() ?? '',
         projectNos: [...form.projectNos],
       }
       const remainIds = ChangeOrder.getRemainingPrimaryIds(form.primaryPdfList)
@@ -263,6 +273,7 @@ async function handleSubmit() {
         title: form.title,
         receivedDate: form.receivedDate,
         content: form.content,
+        handler: form.handler?.trim() || undefined,
         projectNos: [...form.projectNos],
         primaryFiles,
       })
@@ -277,7 +288,11 @@ async function handlePageChange(nextPage: number) { try { await loadPage(nextPag
 async function handleSizeChange() { try { await loadPage(1, getFilters()) } catch (error) { ElMessage.error(error instanceof Error ? error.message : '加载变更单数据失败') } }
 async function handleSearch() { await loadOrders(true) }; async function handleReset() { searchForm.keyword = ''; await loadOrders(false) }
 
-onMounted(async () => { await loadOrders(false); window.addEventListener('dragend', handleWindowDragEnd); document.addEventListener('dragleave', handleWindowDragLeave) })
+onMounted(async () => {
+  await Promise.all([loadOrders(false), loadActivePersonnel()])
+  window.addEventListener('dragend', handleWindowDragEnd)
+  document.addEventListener('dragleave', handleWindowDragLeave)
+})
 onUnmounted(() => {
   if (appendSearchTimer) clearTimeout(appendSearchTimer)
   if (projectNoSearchTimer) clearTimeout(projectNoSearchTimer)
@@ -300,7 +315,7 @@ onUnmounted(() => {
       </template>
       <div class="search-toolbar">
         <el-form :inline="true" :model="searchForm" class="search-form">
-          <el-form-item label="关键词"><el-input v-model="searchForm.keyword" placeholder="单号 / 主题 / 项目号" clearable @keyup.enter="handleSearch" /></el-form-item>
+          <el-form-item label="关键词"><el-input v-model="searchForm.keyword" placeholder="单号 / 主题 / 项目号 / 经办人" clearable @keyup.enter="handleSearch" /></el-form-item>
           <el-form-item><el-button type="primary" @click="handleSearch">查询</el-button><el-button @click="handleReset">重置</el-button></el-form-item>
         </el-form>
         <span class="search-total">共 {{ total }} 条</span>
@@ -339,6 +354,24 @@ onUnmounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="收单日期" prop="receivedDate"><el-date-picker v-model="form.receivedDate" type="date" placeholder="选择收单日期" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
+        <el-form-item label="经办人" prop="handler">
+          <el-select
+            v-model="form.handler"
+            filterable
+            clearable
+            allow-create
+            default-first-option
+            placeholder="选择或输入经办人"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="opt in personnelOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="变更内容" prop="content"><el-input v-model="form.content" type="textarea" :rows="4" placeholder="请输入变更内容（可留空）" /></el-form-item>
         <el-form-item label="正文">
           <div class="primary-pdf-editor">

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import type { MenuInstance } from 'element-plus'
 import UserMenu from '@/components/UserMenu.vue'
 import LayoutTabs from '@/components/LayoutTabs.vue'
 import {
@@ -14,9 +15,11 @@ import {
 import { getUser, isAdminUser } from '@/utils/auth'
 import {
   buildOrderedAccessiblePages,
+  buildSideMenuItems,
   getNavigationOrderRef,
   loadNavigationOrder,
   sortSystemsByNavigationOrder,
+  type SideMenuItem,
 } from '@/utils/navigationOrder'
 import { filterAccessiblePages } from '@/utils/permission'
 
@@ -25,15 +28,30 @@ const router = useRouter()
 const navigationOrder = getNavigationOrderRef()
 
 const isCollapsed = ref(false)
+const isMobileLayout = ref(false)
+const mobileDrawerOpen = ref(false)
 const MENU_ICON_WIDTH = 20
 const MENU_SIDE_PADDING = 16
+const MOBILE_BREAKPOINT = 768
 const collapsedAsideWidth = MENU_ICON_WIDTH + MENU_SIDE_PADDING * 2
-const asideWidth = computed(() => (isCollapsed.value ? `${collapsedAsideWidth}px` : '220px'))
+const asideWidth = computed(() => {
+  if (isMobileLayout.value) return '0px'
+  return isCollapsed.value ? `${collapsedAsideWidth}px` : '220px'
+})
+const logoBarWidth = computed(() => {
+  if (isMobileLayout.value) return `${collapsedAsideWidth}px`
+  return asideWidth.value
+})
 
-interface MenuItem {
-  path: string
-  title: string
-  icon: string
+function syncMobileLayout() {
+  const next = window.innerWidth <= MOBILE_BREAKPOINT
+  const wasMobile = isMobileLayout.value
+  isMobileLayout.value = next
+  if (next) {
+    isCollapsed.value = true
+  } else if (wasMobile) {
+    mobileDrawerOpen.value = false
+  }
 }
 
 const isDev = import.meta.env.DEV
@@ -60,24 +78,45 @@ const systems = computed(() => {
 
 const activeSystem = ref<AppSystemId>(resolveSystemIdFromPath(route.path))
 
-const menuItems = computed<MenuItem[]>(() =>
-  accessiblePages.value
-    .filter((page) => page.systemId === activeSystem.value)
-    .map((page) => ({
-      path: page.path,
-      title: page.pageName,
-      icon: page.icon,
-    })),
+const activeSystemName = computed(
+  () => systems.value.find((system) => system.id === activeSystem.value)?.name ?? '系统',
+)
+
+const menuItems = computed<SideMenuItem[]>(() =>
+  buildSideMenuItems(activeSystem.value, accessiblePages.value, navigationOrder.value),
 )
 
 const activeMenu = computed(() => route.path)
+
+const sideMenuRef = ref<MenuInstance>()
+const mobileMenuRef = ref<MenuInstance>()
+
+const openedMenus = computed(() =>
+  menuItems.value
+    .filter((item): item is Extract<SideMenuItem, { type: 'group' }> => item.type === 'group')
+    .filter((group) => group.children.some((child) => child.path === activeMenu.value))
+    .map((group) => `group:${group.id}`),
+)
+
+async function ensureActiveGroupsOpen() {
+  await nextTick()
+  for (const index of openedMenus.value) {
+    sideMenuRef.value?.open(index)
+    mobileMenuRef.value?.open(index)
+  }
+}
 
 watch(
   () => route.path,
   (path) => {
     activeSystem.value = resolveSystemIdFromPath(path)
+    void ensureActiveGroupsOpen()
   },
 )
+
+watch(activeSystem, () => {
+  void ensureActiveGroupsOpen()
+})
 
 watch(systems, (nextSystems) => {
   if (!nextSystems.some((system) => system.id === activeSystem.value)) {
@@ -87,34 +126,70 @@ watch(systems, (nextSystems) => {
 
 function selectSystem(systemId: AppSystemId) {
   activeSystem.value = systemId
+  if (isMobileLayout.value) {
+    mobileDrawerOpen.value = true
+  }
 }
 
 function toggleSidebar() {
   isCollapsed.value = !isCollapsed.value
 }
 
-function goHome() {
-  router.push('/home')
+function handleLogoClick() {
+  if (isMobileLayout.value) {
+    mobileDrawerOpen.value = !mobileDrawerOpen.value
+    return
+  }
+  void router.push('/home')
+}
+
+function goHomeFromDrawer() {
+  mobileDrawerOpen.value = false
+  void router.push('/home')
+}
+
+function navigateFromDrawer(path: string) {
+  mobileDrawerOpen.value = false
+  void router.push(path)
 }
 
 onMounted(() => {
+  syncMobileLayout()
+  window.addEventListener('resize', syncMobileLayout)
   void loadNavigationOrder()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncMobileLayout)
 })
 </script>
 
 <template>
-  <div class="layout-root">
+  <div class="layout-root" :class="{ 'is-mobile': isMobileLayout }">
     <div class="layout-top">
       <div
         class="logo"
-        :class="{ 'is-collapsed': isCollapsed }"
-        :style="{ width: asideWidth }"
+        :class="{
+          'is-collapsed': isCollapsed || isMobileLayout,
+          'is-mobile': isMobileLayout,
+          'is-drawer-open': mobileDrawerOpen,
+        }"
+        :style="{ width: logoBarWidth }"
       >
-        <div class="logo-brand" @click="goHome">
+        <div
+          class="logo-brand"
+          :title="isMobileLayout ? '打开侧边栏' : '返回首页'"
+          @click="handleLogoClick"
+        >
           <img src="/logo-icon.svg" alt="ITSS" class="logo-icon" />
-          <span v-if="!isCollapsed" class="logo-text">Steel Tech</span>
+          <span v-if="!isCollapsed && !isMobileLayout" class="logo-text">Steel Tech</span>
         </div>
-        <el-button class="collapse-btn" link @click.stop="toggleSidebar">
+        <el-button
+          v-if="!isMobileLayout"
+          class="collapse-btn"
+          link
+          @click.stop="toggleSidebar"
+        >
           <el-icon :size="isCollapsed ? 14 : 16">
             <Expand v-if="isCollapsed" />
             <Fold v-else />
@@ -122,7 +197,7 @@ onMounted(() => {
         </el-button>
       </div>
       <div class="system-bar">
-        <div class="system-list">
+        <div v-if="!isMobileLayout" class="system-list">
           <button
             v-for="system in systems"
             :key="system.id"
@@ -134,16 +209,45 @@ onMounted(() => {
             {{ system.name }}
           </button>
         </div>
+        <el-dropdown
+          v-else
+          class="system-dropdown"
+          trigger="click"
+          @command="selectSystem"
+        >
+          <button type="button" class="system-dropdown__trigger">
+            <span class="system-dropdown__label">{{ activeSystemName }}</span>
+            <el-icon class="system-dropdown__arrow"><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="system in systems"
+                :key="system.id"
+                :command="system.id"
+                :class="{ 'is-active-system': activeSystem === system.id }"
+              >
+                {{ system.name }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <UserMenu />
       </div>
     </div>
 
     <el-container class="layout-container">
-      <el-aside :width="asideWidth" class="layout-aside">
+      <el-aside
+        v-show="!isMobileLayout"
+        :width="asideWidth"
+        class="layout-aside"
+      >
         <el-menu
-          :key="`${activeSystem}-${activeMenu}`"
+          :key="activeSystem"
+          ref="sideMenuRef"
           class="side-menu"
           :default-active="activeMenu"
+          :default-openeds="openedMenus"
           router
           :collapse="isCollapsed"
           :collapse-transition="false"
@@ -151,19 +255,31 @@ onMounted(() => {
           text-color="#ffffffa6"
           active-text-color="#fff"
         >
-          <el-menu-item
-            v-for="item in menuItems"
-            :key="item.path"
-            :index="item.path"
-          >
-            <el-icon><component :is="item.icon" /></el-icon>
-            <template #title>{{ item.title }}</template>
-          </el-menu-item>
+          <template v-for="item in menuItems" :key="item.type === 'page' ? item.path : item.id">
+            <el-menu-item v-if="item.type === 'page'" :index="item.path">
+              <el-icon><component :is="item.icon" /></el-icon>
+              <template #title>{{ item.title }}</template>
+            </el-menu-item>
+            <el-sub-menu v-else :index="`group:${item.id}`">
+              <template #title>
+                <el-icon><Folder /></el-icon>
+                <span>{{ item.title }}</span>
+              </template>
+              <el-menu-item
+                v-for="child in item.children"
+                :key="child.path"
+                :index="child.path"
+              >
+                <el-icon><component :is="child.icon" /></el-icon>
+                <template #title>{{ child.title }}</template>
+              </el-menu-item>
+            </el-sub-menu>
+          </template>
         </el-menu>
       </el-aside>
 
       <el-container class="layout-body">
-        <div class="layout-tabs-bar">
+        <div v-if="!isMobileLayout" class="layout-tabs-bar">
           <LayoutTabs />
         </div>
         <el-main class="layout-main">
@@ -175,6 +291,57 @@ onMounted(() => {
         </el-main>
       </el-container>
     </el-container>
+
+    <el-drawer
+      v-model="mobileDrawerOpen"
+      direction="ltr"
+      size="260px"
+      :with-header="false"
+      class="mobile-side-drawer"
+      append-to-body
+    >
+      <div class="mobile-drawer">
+        <div class="mobile-drawer__brand" @click="goHomeFromDrawer">
+          <img src="/logo-icon.svg" alt="ITSS" class="mobile-drawer__logo" />
+          <div class="mobile-drawer__brand-text">
+            <span class="mobile-drawer__title">Steel Tech</span>
+            <span class="mobile-drawer__system">{{ activeSystemName }}</span>
+          </div>
+        </div>
+        <el-menu
+          :key="`mobile-${activeSystem}`"
+          ref="mobileMenuRef"
+          class="mobile-drawer__menu"
+          :default-active="activeMenu"
+          :default-openeds="openedMenus"
+          background-color="#001529"
+          text-color="#ffffffa6"
+          active-text-color="#fff"
+          @select="navigateFromDrawer"
+        >
+          <template v-for="item in menuItems" :key="item.type === 'page' ? item.path : item.id">
+            <el-menu-item v-if="item.type === 'page'" :index="item.path">
+              <el-icon><component :is="item.icon" /></el-icon>
+              <span>{{ item.title }}</span>
+            </el-menu-item>
+            <el-sub-menu v-else :index="`group:${item.id}`">
+              <template #title>
+                <el-icon><Folder /></el-icon>
+                <span>{{ item.title }}</span>
+              </template>
+              <el-menu-item
+                v-for="child in item.children"
+                :key="child.path"
+                :index="child.path"
+              >
+                <el-icon><component :is="child.icon" /></el-icon>
+                <span>{{ child.title }}</span>
+              </el-menu-item>
+            </el-sub-menu>
+          </template>
+        </el-menu>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -261,19 +428,28 @@ onMounted(() => {
   width: 100% !important;
 }
 
-.layout-aside :deep(.el-menu-item) {
+/* 间距加在顶层条目容器上，避免子菜单项 margin 干扰展开/折叠高度动画 */
+.layout-aside :deep(.el-menu > .el-menu-item),
+.layout-aside :deep(.el-menu > .el-sub-menu) {
+  margin: 4px 8px;
+}
+
+.layout-aside :deep(.el-menu-item),
+.layout-aside :deep(.el-sub-menu__title) {
   position: relative;
   font-size: 13px;
-  margin: 4px 8px;
+  margin: 0;
   border-radius: 4px;
   transition: color 0.2s, background-color 0.2s;
 }
 
-.layout-aside :deep(.el-menu-item .el-icon) {
+.layout-aside :deep(.el-menu-item .el-icon),
+.layout-aside :deep(.el-sub-menu__title .el-icon) {
   font-size: 16px;
 }
 
-.layout-aside :deep(.el-menu-item:hover) {
+.layout-aside :deep(.el-menu-item:hover),
+.layout-aside :deep(.el-sub-menu__title:hover) {
   color: #fff !important;
   background-color: rgba(255, 255, 255, 0.08) !important;
 }
@@ -295,20 +471,42 @@ onMounted(() => {
   background-color: #fff;
 }
 
-.layout-aside :deep(.el-menu--collapse .el-menu-item) {
+.layout-aside :deep(.el-sub-menu .el-menu.el-menu--inline) {
+  padding: 0;
+  background: transparent !important;
+  /* 避免折叠动画末尾因子项 margin/padding 造成高度回弹 */
+  overflow: hidden;
+}
+
+.layout-aside :deep(.el-sub-menu .el-menu .el-menu-item) {
+  min-width: auto;
+  margin: 0;
+  padding-left: 44px !important;
+  border-radius: 4px;
+}
+
+.layout-aside :deep(.el-menu--collapse > .el-menu-item),
+.layout-aside :deep(.el-menu--collapse > .el-sub-menu) {
   margin: 4px 0;
+}
+
+.layout-aside :deep(.el-menu--collapse .el-menu-item),
+.layout-aside :deep(.el-menu--collapse .el-sub-menu__title) {
+  margin: 0;
   padding: 0 !important;
   justify-content: center;
 }
 
-.layout-aside :deep(.el-menu--collapse .el-menu-item .el-menu-tooltip__trigger) {
+.layout-aside :deep(.el-menu--collapse .el-menu-item .el-menu-tooltip__trigger),
+.layout-aside :deep(.el-menu--collapse .el-sub-menu__title) {
   width: 100%;
   padding: 0 var(--el-menu-base-level-padding) !important;
   justify-content: center;
   box-sizing: border-box;
 }
 
-.layout-aside :deep(.el-menu--collapse .el-menu-item .el-icon) {
+.layout-aside :deep(.el-menu--collapse .el-menu-item .el-icon),
+.layout-aside :deep(.el-menu--collapse .el-sub-menu__title .el-icon) {
   margin: 0;
 }
 
@@ -357,9 +555,11 @@ onMounted(() => {
 }
 
 .logo-icon {
+  display: block;
   width: 28px;
   height: 28px;
   flex-shrink: 0;
+  object-fit: contain;
   transition: width 0.25s ease, height 0.25s ease;
 }
 
@@ -411,5 +611,178 @@ onMounted(() => {
 
 .collapse-btn:hover {
   color: #fff;
+}
+
+.system-dropdown {
+  min-width: 0;
+  flex: 1;
+}
+
+.system-dropdown__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.system-dropdown__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-dropdown__arrow {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #ffffffa6;
+}
+
+.mobile-drawer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #001529;
+}
+
+.mobile-drawer__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 16px 16px 14px;
+  border-bottom: 1px solid #ffffff1a;
+  cursor: pointer;
+}
+
+.mobile-drawer__logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.mobile-drawer__brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mobile-drawer__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  line-height: 1.3;
+}
+
+.mobile-drawer__system {
+  font-size: 12px;
+  color: #ffffffa6;
+  line-height: 1.3;
+}
+
+.mobile-drawer__menu {
+  flex: 1;
+  border-right: none;
+  overflow-y: auto;
+}
+
+.mobile-drawer__menu :deep(.el-menu > .el-menu-item),
+.mobile-drawer__menu :deep(.el-menu > .el-sub-menu) {
+  margin: 4px 8px;
+}
+
+.mobile-drawer__menu :deep(.el-menu-item),
+.mobile-drawer__menu :deep(.el-sub-menu__title) {
+  height: 44px;
+  margin: 0;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.mobile-drawer__menu :deep(.el-menu-item.is-active) {
+  background-color: #1890ff !important;
+  color: #fff !important;
+}
+
+.mobile-drawer__menu :deep(.el-sub-menu .el-menu.el-menu--inline) {
+  padding: 0;
+  background: transparent !important;
+  overflow: hidden;
+}
+
+.mobile-drawer__menu :deep(.el-sub-menu .el-menu-item) {
+  min-width: auto;
+  margin: 0;
+  padding-left: 44px !important;
+}
+
+@media (max-width: 768px) {
+  /* 移动端：标志并入顶栏，避免单独黑块，并保证图标可见 */
+  .layout-root.is-mobile .layout-top {
+    background: #002140;
+  }
+
+  .layout-root.is-mobile .logo {
+    width: 48px !important;
+    min-width: 48px;
+    justify-content: center;
+    padding: 0;
+    background-color: #002140;
+    border-bottom-color: #ffffff1a;
+  }
+
+  .layout-root.is-mobile .logo-brand {
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    justify-content: center;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .layout-root.is-mobile .logo.is-drawer-open .logo-brand {
+    background: rgba(24, 144, 255, 0.35);
+  }
+
+  .layout-root.is-mobile .logo-icon {
+    width: 26px !important;
+    height: 26px !important;
+  }
+
+  .layout-root.is-mobile .system-bar {
+    gap: 8px;
+    padding: 0 10px 0 4px;
+  }
+
+  .layout-root.is-mobile .layout-main {
+    padding: 12px 12px 8px;
+  }
+}
+</style>
+
+<style>
+.mobile-side-drawer.el-drawer {
+  background: #001529;
+}
+
+.mobile-side-drawer .el-drawer__body {
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.el-dropdown-menu__item.is-active-system {
+  color: #1890ff;
+  font-weight: 600;
+  background: var(--el-color-primary-light-9);
 }
 </style>

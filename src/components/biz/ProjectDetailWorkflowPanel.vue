@@ -32,7 +32,6 @@ const hasWorkflow = computed(() =>
   DetailWorkflowForm.needsDetailWorkflow(props.record.natures),
 )
 const phaseRows = computed(() => DetailWorkflowForm.getEditablePhaseRows(editForm))
-const mainPhaseMeta = computed(() => DetailWorkflowForm.getMainPhaseMeta(props.record))
 
 function resetFormFromRecord() {
   if (!workflow.value) return
@@ -47,13 +46,17 @@ watch(
 
 function handleStatusChange(
   row: (typeof phaseRows.value)[number],
-  status: DetailWorkflowEditForm[typeof row.statusKey],
+  status: string | number | boolean | undefined,
 ) {
-  editForm[row.statusKey] = status
-  if (status === 'not_started' || status === 'not_applicable') {
+  if (typeof status !== 'string') return
+  const nextStatus = status as DetailWorkflowEditForm[typeof row.statusKey]
+  editForm[row.statusKey] = nextStatus
+  // 调图起止按日独立填写，不随状态切换自动清空
+  if (row.key === 'drawing') return
+  if (nextStatus === 'not_started' || nextStatus === 'not_applicable') {
     editForm[row.startedAtKey] = ''
     editForm[row.completedAtKey] = ''
-  } else if (status === 'in_progress') {
+  } else if (nextStatus === 'in_progress') {
     editForm[row.completedAtKey] = ''
   }
 }
@@ -83,112 +86,77 @@ async function handleSave() {
 
 <template>
   <div v-if="hasWorkflow" class="detail-workflow-panel">
-    <div class="detail-workflow-panel__summary">
-      <span class="detail-workflow-panel__title">细化主流程</span>
-      <el-tag size="small" :type="mainPhaseMeta.type">{{ mainPhaseMeta.label }}</el-tag>
-      <el-tag v-if="record.detailCompleted" size="small" type="success">
-        已汇总完成
-      </el-tag>
-    </div>
-
     <div v-if="workflow" class="detail-workflow-panel__phases">
       <div
         v-for="phase in phaseRows"
         :key="phase.key"
         class="detail-workflow-phase"
       >
-        <div class="detail-workflow-phase__head">
+        <div class="detail-workflow-phase__row">
           <span class="detail-workflow-phase__label">
             {{ phase.label }}
-            <span v-if="phase.key === 'plate_layout'" class="detail-workflow-phase__sublabel">（钢板）</span>
+            <span v-if="phase.key === 'plate_layout'" class="detail-workflow-phase__sublabel">
+              （钢板）
+            </span>
           </span>
-          <div class="detail-workflow-phase__head-actions">
-            <el-switch
-              v-if="phase.key === 'plate_layout'"
-              :model-value="editForm.plateLayoutEnabled"
-              inline-prompt
-              active-text="启用"
-              inactive-text="关闭"
-              :disabled="saving"
-              @update:model-value="handlePlateLayoutEnabledChange"
-            />
-            <el-tag
-              size="small"
-              :type="DetailWorkflowForm.getPhaseStatusMeta(editForm[phase.statusKey]).type"
+          <el-switch
+            v-if="phase.key === 'plate_layout'"
+            :model-value="editForm.plateLayoutEnabled"
+            inline-prompt
+            size="small"
+            active-text="启用"
+            inactive-text="关闭"
+            :disabled="saving"
+            @update:model-value="handlePlateLayoutEnabledChange"
+          />
+          <el-radio-group
+            :model-value="editForm[phase.statusKey]"
+            size="small"
+            :disabled="!phase.editable || saving"
+            class="detail-workflow-phase__radios"
+            @update:model-value="(value) => handleStatusChange(phase, value)"
+          >
+            <el-radio
+              v-for="option in phase.statusOptions"
+              :key="option"
+              :value="option"
             >
-              {{ DetailWorkflowForm.getPhaseStatusMeta(editForm[phase.statusKey]).label }}
-            </el-tag>
-          </div>
+              {{ DetailWorkflowForm.STATUS_LABELS[option] }}
+            </el-radio>
+          </el-radio-group>
         </div>
 
-        <p v-if="phase.hint" class="detail-workflow-phase__hint">{{ phase.hint }}</p>
-
-        <div class="detail-workflow-phase__fields">
-          <div class="detail-workflow-phase__field">
-            <span class="detail-workflow-phase__field-label">阶段状态</span>
-            <el-select
-              :model-value="editForm[phase.statusKey]"
-              size="small"
-              :disabled="!phase.editable || saving"
-              style="width: 100%"
-              @update:model-value="(value) => handleStatusChange(phase, value)"
-            >
-              <el-option
-                v-for="option in phase.statusOptions"
-                :key="option"
-                :label="DetailWorkflowForm.STATUS_LABELS[option]"
-                :value="option"
-              />
-            </el-select>
-          </div>
-
-          <div class="detail-workflow-phase__field">
-            <span class="detail-workflow-phase__field-label">
-              {{ phase.key === 'drawing' ? '开始年月' : '开始时间' }}
-            </span>
-            <el-date-picker
-              v-model="editForm[phase.startedAtKey]"
-              :type="phase.key === 'drawing' ? 'month' : 'datetime'"
-              size="small"
-              :placeholder="phase.key === 'drawing' ? '选择开始年月' : '选择开始时间'"
-              :value-format="
-                phase.key === 'drawing'
-                  ? DetailWorkflowForm.YEAR_MONTH_FORMAT
-                  : DetailWorkflowForm.DATETIME_FORMAT
-              "
-              :format="
-                phase.key === 'drawing'
-                  ? DetailWorkflowForm.YEAR_MONTH_FORMAT
-                  : DetailWorkflowForm.DATETIME_FORMAT
-              "
-              :disabled="!phase.editable || saving || !DetailWorkflowForm.isTimeFieldEnabled(editForm[phase.statusKey], 'started')"
-              style="width: 100%"
-            />
-          </div>
-
-          <div class="detail-workflow-phase__field">
-            <span class="detail-workflow-phase__field-label">
-              {{ phase.key === 'drawing' ? '完成年月' : '完成时间' }}
-            </span>
-            <el-date-picker
-              v-model="editForm[phase.completedAtKey]"
-              :type="phase.key === 'drawing' ? 'month' : 'datetime'"
-              size="small"
-              :placeholder="phase.key === 'drawing' ? '选择完成年月' : '选择完成时间'"
-              :value-format="
-                phase.key === 'drawing'
-                  ? DetailWorkflowForm.YEAR_MONTH_FORMAT
-                  : DetailWorkflowForm.DATETIME_FORMAT
-              "
-              :format="
-                phase.key === 'drawing'
-                  ? DetailWorkflowForm.YEAR_MONTH_FORMAT
-                  : DetailWorkflowForm.DATETIME_FORMAT
-              "
-              :disabled="!phase.editable || saving || !DetailWorkflowForm.isTimeFieldEnabled(editForm[phase.statusKey], 'completed')"
-              style="width: 100%"
-            />
-          </div>
+        <div class="detail-workflow-phase__times">
+          <el-date-picker
+            v-model="editForm[phase.startedAtKey]"
+            type="date"
+            size="small"
+            placeholder="开始日期"
+            :value-format="DetailWorkflowForm.DATE_FORMAT"
+            :format="DetailWorkflowForm.DATE_FORMAT"
+            :disabled="
+              !phase.editable ||
+              saving ||
+              (phase.key !== 'drawing' &&
+                !DetailWorkflowForm.isTimeFieldEnabled(editForm[phase.statusKey], 'started'))
+            "
+            class="detail-workflow-phase__picker"
+          />
+          <el-date-picker
+            v-model="editForm[phase.completedAtKey]"
+            type="date"
+            size="small"
+            placeholder="完成日期"
+            :value-format="DetailWorkflowForm.DATE_FORMAT"
+            :format="DetailWorkflowForm.DATE_FORMAT"
+            :disabled="
+              !phase.editable ||
+              saving ||
+              (phase.key !== 'drawing' &&
+                !DetailWorkflowForm.isTimeFieldEnabled(editForm[phase.statusKey], 'completed'))
+            "
+            class="detail-workflow-phase__picker"
+          />
         </div>
       </div>
     </div>
@@ -209,38 +177,25 @@ async function handleSave() {
 .detail-workflow-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border: 1px solid var(--el-border-color-light);
   border-radius: 8px;
   background: var(--el-fill-color-blank);
 }
 
-.detail-workflow-panel__summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.detail-workflow-panel__title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
 .detail-workflow-panel__phases {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
 }
 
 .detail-workflow-phase {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-bottom: 14px;
+  gap: 4px;
+  padding-bottom: 8px;
   border-bottom: 1px dashed var(--el-border-color-lighter);
 }
 
@@ -249,55 +204,51 @@ async function handleSave() {
   border-bottom: none;
 }
 
-.detail-workflow-phase__head {
+.detail-workflow-phase__row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.detail-workflow-phase__head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 6px 10px;
 }
 
 .detail-workflow-phase__label {
-  min-width: 72px;
+  min-width: 52px;
   font-size: 13px;
   font-weight: 600;
   color: var(--el-text-color-primary);
+  line-height: 1.2;
 }
 
 .detail-workflow-phase__sublabel {
-  margin-left: 4px;
+  margin-left: 2px;
   font-size: 12px;
   font-weight: 400;
   color: var(--el-text-color-secondary);
 }
 
-.detail-workflow-phase__hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--el-text-color-secondary);
+.detail-workflow-phase__radios {
+  flex: 1;
+  min-width: 0;
 }
 
-.detail-workflow-phase__fields {
+.detail-workflow-phase__radios :deep(.el-radio) {
+  margin-right: 12px;
+  height: 24px;
+}
+
+.detail-workflow-phase__radios :deep(.el-radio:last-child) {
+  margin-right: 0;
+}
+
+.detail-workflow-phase__times {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.detail-workflow-phase__field {
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+  margin-left: 62px;
 }
 
-.detail-workflow-phase__field-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
+.detail-workflow-phase__picker {
+  width: 100%;
 }
 
 .detail-workflow-panel__empty {
@@ -311,7 +262,8 @@ async function handleSave() {
 }
 
 @media (max-width: 720px) {
-  .detail-workflow-phase__fields {
+  .detail-workflow-phase__times {
+    margin-left: 0;
     grid-template-columns: 1fr;
   }
 }

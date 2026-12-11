@@ -133,6 +133,12 @@ function handleTabRemove(path: string | number) {
   }
 }
 
+function handleTabDblClick(index: number) {
+  const tab = openedTabs.value[index]
+  if (!tab || tab.affix) return
+  handleTabRemove(tab.path)
+}
+
 function getFirstMovableIndex() {
   const affixCount = openedTabs.value.filter((tab) => tab.affix).length
   return affixCount
@@ -228,6 +234,7 @@ function setupTabDrag() {
     item.ondragleave = (event: DragEvent) => handleDragLeave(event)
     item.ondrop = (event: DragEvent) => handleDrop(event, index)
     item.ondragend = isDraggable ? handleDragEnd : null
+    item.ondblclick = () => handleTabDblClick(index)
   })
 
   dragHandlersBound = true
@@ -247,6 +254,7 @@ function teardownTabDrag() {
     item.ondragleave = null
     item.ondrop = null
     item.ondragend = null
+    item.ondblclick = null
   })
 
   dragHandlersBound = false
@@ -285,14 +293,13 @@ onBeforeUnmount(() => {
     type="card"
     class="layout-tabs"
     @tab-click="handleTabClick"
-    @tab-remove="handleTabRemove"
   >
     <el-tab-pane
       v-for="tab in openedTabs"
       :key="tab.path"
       :label="tab.title"
       :name="tab.path"
-      :closable="!tab.affix"
+      :closable="false"
     />
   </el-tabs>
 </template>
@@ -316,11 +323,6 @@ onBeforeUnmount(() => {
   line-height: var(--layout-tabs-height);
   font-size: 13px;
   padding: 0 14px;
-}
-
-.layout-tabs :deep(.el-tabs__item .is-icon-close),
-.layout-tabs :deep(.el-tabs__item .el-icon-close) {
-  cursor: pointer;
 }
 
 .layout-tabs :deep(.el-tabs__item.is-dragging) {

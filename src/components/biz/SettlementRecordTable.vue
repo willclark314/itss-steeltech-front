@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import '@/styles/biz-data-table.css'
-import { ref } from 'vue'
-import SettlementRecordEditDialog from '@/components/biz/SettlementRecordEditDialog.vue'
+import { defineAsyncComponent, ref } from 'vue'
 import type { SettlementPricingRecord } from '@/models/biz/settlement/SettlementRecordForm'
 import {
   SettlementRecordForm,
   type SettlementRecordEditForm,
   type SettlementRecordRow,
 } from '@/models/biz/settlement/SettlementRecordForm'
+
+const SettlementRecordEditDialog = defineAsyncComponent(
+  () => import('@/components/biz/SettlementRecordEditDialog.vue'),
+)
 
 const props = withDefaults(
   defineProps<{
@@ -181,6 +184,7 @@ function handleQuantityChange(row: SettlementRecordRow) {
   </el-table>
 
   <SettlementRecordEditDialog
+    v-if="editVisible"
     v-model:visible="editVisible"
     :row="editingRow"
     :pricing-options="pricingOptions"

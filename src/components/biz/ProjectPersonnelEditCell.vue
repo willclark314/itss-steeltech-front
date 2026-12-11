@@ -1,28 +1,51 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { updateProject } from '@/api/projects'
+import { usePersonnelCache } from '@/composables/usePersonnelCache'
+import { PersonnelForm } from '@/models/personnel'
 import type { PersonnelRecord } from '@/models/personnel'
 import type { ProjectRecord } from '@/models/biz/project'
 
-const PersonnelAssignSelect = defineAsyncComponent(
-  () => import('@/components/biz/PersonnelAssignSelect.vue'),
-)
-
 const props = defineProps<{
   project: ProjectRecord
-  personnelOptions: PersonnelRecord[]
+  /** 可选：父级已加载的人员列表；未传时点击单元格再按需加载 */
+  personnelOptions?: PersonnelRecord[]
 }>()
 
 const emit = defineEmits<{
   updated: [record: ProjectRecord]
 }>()
 
+const { personnelOptions: cachedPersonnelOptions, loadActivePersonnel } = usePersonnelCache()
+
 const popoverVisible = ref(false)
 const saving = ref(false)
+const loadingOptions = ref(false)
 const draftIds = ref<string[]>([])
+const keyword = ref('')
+const teamFilter = ref('')
 /** 首次打开后再挂载人员选择器，避免首屏每行预渲染 */
 const pickerReady = ref(false)
+
+const resolvedOptions = computed(() =>
+  props.personnelOptions?.length ? props.personnelOptions : cachedPersonnelOptions.value,
+)
+
+const allOptions = computed(() =>
+  PersonnelForm.buildAssignSelectOptions(resolvedOptions.value, props.project.assignedPersonnel),
+)
+
+const teamFilterOptions = computed(() => PersonnelForm.collectTeamFilterOptions(allOptions.value))
+
+const filteredOptions = computed(() => {
+  const byTeam = PersonnelForm.filterAssignSelectOptions(allOptions.value, teamFilter.value)
+  const normalizedKeyword = keyword.value.trim().toLowerCase()
+  if (!normalizedKeyword) return byTeam
+  return byTeam.filter((person) =>
+    `${person.name} ${person.team}`.toLowerCase().includes(normalizedKeyword),
+  )
+})
 
 watch(
   () => props.project.projectNo,
@@ -43,9 +66,28 @@ function isSameIds(left: string[], right: string[]) {
   return sortedLeft.every((id, index) => id === sortedRight[index])
 }
 
-function handlePopoverShow() {
+function clearAssignment() {
+  draftIds.value = []
+}
+
+async function ensurePersonnelOptions() {
+  if (props.personnelOptions?.length) return
+  if (cachedPersonnelOptions.value.length) return
+
+  loadingOptions.value = true
+  try {
+    await loadActivePersonnel()
+  } finally {
+    loadingOptions.value = false
+  }
+}
+
+async function handlePopoverShow() {
   pickerReady.value = true
+  keyword.value = ''
+  teamFilter.value = ''
   syncDraft()
+  await ensurePersonnelOptions()
 }
 
 async function handlePopoverHide() {
@@ -74,7 +116,7 @@ async function handlePopoverHide() {
     v-model:visible="popoverVisible"
     class="personnel-popover"
     placement="bottom-start"
-    :width="300"
+    :width="280"
     trigger="click"
     :disabled="saving"
     @show="handlePopoverShow"
@@ -115,12 +157,54 @@ async function handlePopoverHide() {
     </template>
 
     <div v-if="pickerReady" class="personnel-picker" @click.stop>
-      <PersonnelAssignSelect
-        v-model="draftIds"
-        :personnel-options="personnelOptions"
-        :extra-assignees="project.assignedPersonnel"
-        placeholder="选择分配人员"
+      <el-input
+        v-model="keyword"
+        placeholder="搜索姓名 / 班组"
+        clearable
+        size="small"
       />
+      <el-select
+        v-model="teamFilter"
+        placeholder="班组"
+        clearable
+        size="small"
+        :teleported="false"
+        class="personnel-picker__team"
+      >
+        <el-option
+          v-for="item in teamFilterOptions"
+          :key="item.value || 'all'"
+          :label="item.label"
+          :value="item.value"
+        />
+      </el-select>
+
+      <div v-loading="loadingOptions" class="personnel-picker__list">
+        <button
+          type="button"
+          class="personnel-picker__item"
+          :class="{ 'is-selected': !draftIds.length }"
+          @click="clearAssignment"
+        >
+          未分配
+        </button>
+        <el-checkbox-group v-model="draftIds" class="personnel-picker__checks">
+          <el-checkbox
+            v-for="person in filteredOptions"
+            :key="person.id"
+            :value="person.id"
+            class="personnel-picker__check"
+          >
+            {{ PersonnelForm.formatSelectLabel(person) }}
+          </el-checkbox>
+        </el-checkbox-group>
+        <div
+          v-if="!loadingOptions && !filteredOptions.length"
+          class="personnel-picker__empty"
+        >
+          无匹配人员
+        </div>
+      </div>
     </div>
   </el-popover>
 </template>
@@ -185,5 +269,71 @@ async function handlePopoverHide() {
 
 .personnel-tag--empty {
   cursor: pointer;
+}
+
+.personnel-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.personnel-picker__team {
+  width: 100%;
+}
+
+.personnel-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 80px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.personnel-picker__item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.personnel-picker__item:hover {
+  background: var(--el-fill-color-light);
+}
+
+.personnel-picker__item.is-selected {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.personnel-picker__checks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.personnel-picker__check {
+  margin-right: 0;
+  height: auto;
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.personnel-picker__check:hover {
+  background: var(--el-fill-color-light);
+}
+
+.personnel-picker__empty {
+  padding: 12px 8px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
 }
 </style>

@@ -1,6 +1,10 @@
 import { ProjectForm } from './ProjectForm'
+import type { ProjectNatureCode } from './ProjectForm'
+
+export type DesignPhaseStatus = 'not_started' | 'in_progress' | 'completed'
 
 export interface DesignWorkflowRecord {
+  designStatus: DesignPhaseStatus
   designStartedAt: string
   designCompletedAt: string
   designAreaSqm: number | null
@@ -10,6 +14,7 @@ export interface DesignWorkflowRecord {
 }
 
 export interface DesignWorkflowEditForm {
+  designStatus: DesignPhaseStatus
   designStartedAt: string
   designCompletedAt: string
 }
@@ -17,24 +22,82 @@ export interface DesignWorkflowEditForm {
 export class DesignWorkflowForm {
   static readonly DATE_FORMAT = 'YYYY-MM-DD'
 
-  static needsDesignWorkflow(natures: readonly string[]) {
+  static readonly STATUS = {
+    NOT_STARTED: 'not_started',
+    IN_PROGRESS: 'in_progress',
+    COMPLETED: 'completed',
+  } as const
+
+  static readonly STATUS_LABELS: Record<DesignPhaseStatus, string> = {
+    not_started: '未设计',
+    in_progress: '设计中',
+    completed: '设计完',
+  }
+
+  static readonly STATUS_TYPE: Record<
+    DesignPhaseStatus,
+    'primary' | 'success' | 'warning' | 'info'
+  > = {
+    not_started: 'info',
+    in_progress: 'primary',
+    completed: 'success',
+  }
+
+  static readonly STATUS_OPTIONS: DesignPhaseStatus[] = [
+    'not_started',
+    'in_progress',
+    'completed',
+  ]
+
+  static needsDesignWorkflow(natures: readonly ProjectNatureCode[] | readonly string[]) {
     return natures.includes(ProjectForm.NATURE.DESIGN)
   }
 
   static createEditForm(workflow: DesignWorkflowRecord): DesignWorkflowEditForm {
     return {
-      designStartedAt: workflow.designStartedAt,
-      designCompletedAt: workflow.designCompletedAt,
+      designStatus: workflow.designStatus || 'not_started',
+      designStartedAt: (workflow.designStartedAt || '').trim(),
+      designCompletedAt: (workflow.designCompletedAt || '').trim(),
+    }
+  }
+
+  static applyStatusChange(form: DesignWorkflowEditForm, status: DesignPhaseStatus) {
+    form.designStatus = status
+    if (status === 'not_started') {
+      form.designStartedAt = ''
+      form.designCompletedAt = ''
+      return
+    }
+    if (status === 'in_progress') {
+      form.designCompletedAt = ''
+      return
+    }
+  }
+
+  static isTimeFieldEnabled(status: DesignPhaseStatus, timeKind: 'started' | 'completed') {
+    if (status === 'not_started') return false
+    if (timeKind === 'started') return status === 'in_progress' || status === 'completed'
+    return status === 'completed'
+  }
+
+  static getStatusMeta(status: DesignPhaseStatus) {
+    return {
+      label: DesignWorkflowForm.STATUS_LABELS[status],
+      type: DesignWorkflowForm.STATUS_TYPE[status],
     }
   }
 
   static toSavePayload(form: DesignWorkflowEditForm): DesignWorkflowEditForm {
-    return { ...form }
+    return {
+      designStatus: form.designStatus,
+      designStartedAt: (form.designStartedAt || '').trim(),
+      designCompletedAt: (form.designCompletedAt || '').trim(),
+    }
   }
 
   static buildTimeSavePayload(
     workflow: DesignWorkflowRecord,
-    field: keyof DesignWorkflowEditForm,
+    field: 'designStartedAt' | 'designCompletedAt',
     value: string,
   ): DesignWorkflowEditForm {
     const form = DesignWorkflowForm.createEditForm(workflow)

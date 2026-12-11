@@ -3,7 +3,6 @@ import '@/styles/biz-data-table.css'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fetchProjectList, saveDesignArea, saveDesignWorkflow, saveDetailWorkflow, saveModelWeight, updateProject } from '@/api/projects'
-import DetailWorkflowDatetimeEditCell from '@/components/biz/DetailWorkflowDatetimeEditCell.vue'
 import ProjectDateEditCell from '@/components/biz/ProjectDateEditCell.vue'
 import LocalWorkPathCell from '@/components/biz/LocalWorkPathCell.vue'
 import OverflowTooltip from '@/components/biz/OverflowTooltip.vue'
@@ -184,7 +183,10 @@ function getContactLinks(row: ProjectRecord): ProjectContactLink[] {
 }
 
 function getContactLinkLabel(link: ProjectContactLink, row: ProjectRecord) {
-  return ContactForm.formatDisplayId(link.contactFormId, ProjectForm.getDisplayProjectNo(row))
+  return ContactForm.formatDisplayId(
+    link.contactFormNo || link.contactFormId,
+    ProjectForm.getDisplayProjectNo(row),
+  )
 }
 
 function toProjectRecord(row: unknown): ProjectRecord {
@@ -258,17 +260,11 @@ function isDrawingTimeSaving(projectNo: string, field: MyProjectDrawingTimeField
 }
 
 function isDrawingTimeApplicable(row: ProjectRecord) {
-  return DetailWorkflowForm.needsDetailWorkflow(row.natures) && Boolean(row.detailWorkflow)
+  return DetailWorkflowForm.needsDetailWorkflow(row.natures)
 }
 
 function getDrawingTimeValue(row: ProjectRecord, field: MyProjectDrawingTimeField) {
-  return DetailWorkflowForm.normalizeYearMonth(row.detailWorkflow?.[field])
-}
-
-function isDrawingTimeEditable(row: ProjectRecord, field: MyProjectDrawingTimeField) {
-  if (!row.detailWorkflow) return false
-  const timeKind = field === 'drawingStartedAt' ? 'started' : 'completed'
-  return DetailWorkflowForm.isTimeFieldEnabled(row.detailWorkflow.drawingStatus, timeKind)
+  return DetailWorkflowForm.normalizeDrawingDate(row.detailWorkflow?.[field])
 }
 
 function isPlateLayoutTimeSaving(projectNo: string, field: MyProjectPlateLayoutTimeField) {
@@ -282,7 +278,7 @@ function isPlateLayoutTimeApplicable(row: ProjectRecord) {
 }
 
 function getPlateLayoutTimeValue(row: ProjectRecord, field: MyProjectPlateLayoutTimeField) {
-  return (row.detailWorkflow?.[field] || '').trim()
+  return DetailWorkflowForm.normalizePhaseDate(row.detailWorkflow?.[field] || '')
 }
 
 function isPlateLayoutTimeEditable(row: ProjectRecord, field: MyProjectPlateLayoutTimeField) {
@@ -367,7 +363,7 @@ async function handleDrawingTimeChange(
   field: MyProjectDrawingTimeField,
   value: string,
 ) {
-  if (!row.detailWorkflow) return
+  if (!isDrawingTimeApplicable(row)) return
   const savingKey = `${row.projectNo}:${field}`
   savingDateKey.value = savingKey
   try {
@@ -377,9 +373,9 @@ async function handleDrawingTimeChange(
     )
     patchItem(row.projectNo, () => updated)
     emit('projectUpdated', updated)
-    ElMessage.success('调图年月已保存')
+    ElMessage.success('调图日期已保存')
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存调图年月失败')
+    ElMessage.error(error instanceof Error ? error.message : '保存调图日期失败')
   } finally {
     if (savingDateKey.value === savingKey) {
       savingDateKey.value = ''
@@ -402,9 +398,9 @@ async function handlePlateLayoutTimeChange(
     )
     patchItem(row.projectNo, () => updated)
     emit('projectUpdated', updated)
-    ElMessage.success('排板时间已保存')
+    ElMessage.success('排板日期已保存')
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存排板时间失败')
+    ElMessage.error(error instanceof Error ? error.message : '保存排板日期失败')
   } finally {
     if (savingDateKey.value === savingKey) {
       savingDateKey.value = ''
@@ -489,6 +485,19 @@ watch(
     if (!nextId || nextId === prevId) return
     searchForm.keyword = ''
     searchForm.flowFilter = []
+    emit('clearSelection')
+    void loadProjects(1, true)
+  },
+)
+
+/** 管理员切换到调图员/排板员后，角色码异步到位时需按新权限重新拉列表 */
+watch(
+  () =>
+    MyProjectForm.shouldSeeAllDetailProjects(props.personnelRoleCodes ?? [])
+      ? 'all-detail'
+      : 'assigned',
+  (nextMode, prevMode) => {
+    if (!props.personnelId || nextMode === prevMode) return
     emit('clearSelection')
     void loadProjects(1, true)
   },
@@ -612,27 +621,25 @@ onMounted(() => {
           </template>
         </el-table-column>
         <template v-if="dateColumnMode === 'drawing'">
-          <el-table-column label="调图开始" width="108" align="center" class-name="date-column">
+          <el-table-column label="调图开始" width="116" align="center" class-name="date-column">
             <template #default="{ row }">
               <template v-if="isDrawingTimeApplicable(toProjectRecord(row))">
                 <ProjectDateEditCell
-                  type="month"
+                  type="date"
                   :model-value="getDrawingTimeValue(toProjectRecord(row), 'drawingStartedAt')"
                   :loading="isDrawingTimeSaving(toProjectRecord(row).projectNo, 'drawingStartedAt')"
-                  :disabled="!isDrawingTimeEditable(toProjectRecord(row), 'drawingStartedAt')"
                   @change="(value) => handleDrawingTimeChange(toProjectRecord(row), 'drawingStartedAt', value)" />
               </template>
               <span v-else class="text-muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="调图结束" width="108" align="center" class-name="date-column">
+          <el-table-column label="调图结束" width="116" align="center" class-name="date-column">
             <template #default="{ row }">
               <template v-if="isDrawingTimeApplicable(toProjectRecord(row))">
                 <ProjectDateEditCell
-                  type="month"
+                  type="date"
                   :model-value="getDrawingTimeValue(toProjectRecord(row), 'drawingCompletedAt')"
                   :loading="isDrawingTimeSaving(toProjectRecord(row).projectNo, 'drawingCompletedAt')"
-                  :disabled="!isDrawingTimeEditable(toProjectRecord(row), 'drawingCompletedAt')"
                   @change="(value) => handleDrawingTimeChange(toProjectRecord(row), 'drawingCompletedAt', value)" />
               </template>
               <span v-else class="text-muted">-</span>
@@ -643,7 +650,8 @@ onMounted(() => {
           <el-table-column label="排板开始" width="108" align="center" class-name="date-column">
             <template #default="{ row }">
               <template v-if="isPlateLayoutTimeApplicable(toProjectRecord(row))">
-                <DetailWorkflowDatetimeEditCell
+                <ProjectDateEditCell
+                  type="date"
                   :model-value="getPlateLayoutTimeValue(toProjectRecord(row), 'plateLayoutStartedAt')"
                   :loading="isPlateLayoutTimeSaving(toProjectRecord(row).projectNo, 'plateLayoutStartedAt')"
                   :disabled="!isPlateLayoutTimeEditable(toProjectRecord(row), 'plateLayoutStartedAt')"
@@ -655,7 +663,8 @@ onMounted(() => {
           <el-table-column label="排板结束" width="108" align="center" class-name="date-column">
             <template #default="{ row }">
               <template v-if="isPlateLayoutTimeApplicable(toProjectRecord(row))">
-                <DetailWorkflowDatetimeEditCell
+                <ProjectDateEditCell
+                  type="date"
                   :model-value="getPlateLayoutTimeValue(toProjectRecord(row), 'plateLayoutCompletedAt')"
                   :loading="isPlateLayoutTimeSaving(toProjectRecord(row).projectNo, 'plateLayoutCompletedAt')"
                   :disabled="!isPlateLayoutTimeEditable(toProjectRecord(row), 'plateLayoutCompletedAt')"

@@ -4,7 +4,11 @@ import type { TagRecord } from '@/models/biz/tag'
 import { BusinessSystemConfig } from '../BusinessSystemConfig'
 import { DetailWorkflowForm } from './DetailWorkflowForm'
 import type { DetailWorkflowRecord } from './DetailWorkflowForm'
-import type { DesignWorkflowRecord } from './DesignWorkflowForm'
+import type { DesignPhaseStatus, DesignWorkflowRecord } from './DesignWorkflowForm'
+import type { FloorDeckLayoutWorkflowRecord } from './FloorDeckLayoutWorkflowForm'
+import type { FloorDeckLayoutPhaseStatus } from './FloorDeckLayoutWorkflowForm'
+import type { TileLayoutWorkflowRecord } from './TileLayoutWorkflowForm'
+import type { TileLayoutPhaseStatus } from './TileLayoutWorkflowForm'
 
 export type ProjectStatus = 'not_started' | 'active' | 'done' | 'paused' | 'cancelled'
 export type ProjectStructureType =
@@ -30,16 +34,35 @@ export interface ProjectAssignee {
   team: string
 }
 
+export interface ProjectRemarkImage {
+  id: string
+  projectNo: string
+  fileName: string
+  filePath: string
+  fileSize: number
+  mimeType: string
+  sortOrder: number
+  url: string
+}
+
 export interface ProjectContactLink {
   projectNo: string
+  /** 联系单内部稳定 id，跳转/API 用 */
   contactFormId: string
+  /** 业务联系单编号，列表展示用 */
+  contactFormNo?: string
 }
 
 export interface ProjectRecord {
+  /** 内部稳定主键；projectNo 为业务项目号 */
+  id?: string
   projectNo: string
   baseProjectNo: string
   name: string
+  /** 关联联系单内部 id 列表 */
   contactFormIds: string[]
+  /** 关联联系单业务编号列表（与 contactFormIds 对齐） */
+  contactFormNos?: string[]
   /** 任一关联未删除联系单为紧急时为 true（由列表接口随项目数据返回） */
   hasUrgentContact?: boolean
   relatedProjects: ProjectContactLink[]
@@ -66,8 +89,14 @@ export interface ProjectRecord {
   localWorkPath: string
   structureType: string
   estimatedWeightTons: number | null
+  /** 项目说明备注（取消/暂停原因等） */
+  remark: string
+  /** 备注附图 */
+  remarkImages: ProjectRemarkImage[]
   detailWorkflow?: DetailWorkflowRecord | null
   designWorkflow?: DesignWorkflowRecord | null
+  tileLayoutWorkflow?: TileLayoutWorkflowRecord | null
+  floorDeckLayoutWorkflow?: FloorDeckLayoutWorkflowRecord | null
 }
 
 export interface ProjectFilterParams {
@@ -83,6 +112,8 @@ export interface ProjectFormData {
   status: ProjectStatus
   designCompleted: boolean
   detailCompleted: boolean
+  tileLayoutCompleted: boolean
+  floorDeckLayoutCompleted: boolean
   drawingIssueEnabled: boolean
   drawingIssueYearMonth: string
   natures: ProjectNatureCode[]
@@ -97,6 +128,7 @@ export interface ProjectFormData {
   localWorkPath: string
   structureType: string
   estimatedWeightTons: number | null
+  remark: string
 }
 
 export class ProjectForm {
@@ -211,6 +243,8 @@ export class ProjectForm {
 
   static readonly UNASSIGNED_PERSONNEL_FILTER = '__unassigned__'
 
+  static readonly MAX_REMARK_IMAGES = 9
+
   readonly record: ProjectRecord
 
   constructor(record: ProjectRecord) {
@@ -300,10 +334,33 @@ export class ProjectForm {
   }
 
   static getContactLinks(record: ProjectRecord): ProjectContactLink[] {
-    return (record.contactFormIds || []).map((contactFormId) => ({
-      projectNo: record.projectNo,
-      contactFormId: contactFormId.trim(),
-    })).filter((link) => link.contactFormId)
+    if (record.relatedProjects?.length) {
+      return record.relatedProjects
+        .map((link) => ({
+          projectNo: link.projectNo || record.projectNo,
+          contactFormId: (link.contactFormId || '').trim(),
+          contactFormNo: (link.contactFormNo || link.contactFormId || '').trim(),
+        }))
+        .filter((link) => link.contactFormId)
+    }
+    const nos = record.contactFormNos || []
+    return (record.contactFormIds || [])
+      .map((contactFormId, index) => ({
+        projectNo: record.projectNo,
+        contactFormId: contactFormId.trim(),
+        contactFormNo: (nos[index] || contactFormId).trim(),
+      }))
+      .filter((link) => link.contactFormId)
+  }
+
+  /** 业务联系单编号列表（加工单判断、展示、路径年份） */
+  static getContactFormNos(record: ProjectRecord): string[] {
+    if (record.contactFormNos?.length) {
+      return record.contactFormNos.map((no) => no.trim()).filter(Boolean)
+    }
+    return ProjectForm.getContactLinks(record)
+      .map((link) => (link.contactFormNo || link.contactFormId || '').trim())
+      .filter(Boolean)
   }
 
   static findRelatedProjectNo(record: ProjectRecord, contactFormId: string): string | undefined {
@@ -317,16 +374,26 @@ export class ProjectForm {
   static cloneRecord(record: ProjectRecord): ProjectRecord {
     return {
       ...record,
+      id: record.id || record.projectNo,
       baseProjectNo: record.baseProjectNo || record.projectNo,
       contactFormIds: [...(record.contactFormIds || [])],
+      contactFormNos: [...(record.contactFormNos || ProjectForm.getContactFormNos(record))],
       relatedProjects: (record.relatedProjects || []).map((item) => ({ ...item })),
       isJiagongdan: Boolean(record.isJiagongdan),
       natures: [...record.natures],
       tags: (record.tags || []).map((item) => ({ ...item })),
       assignedPersonnelIds: [...record.assignedPersonnelIds],
       assignedPersonnel: record.assignedPersonnel.map((item) => ({ ...item })),
+      remark: record.remark || '',
+      remarkImages: (record.remarkImages || []).map((item) => ({ ...item })),
       detailWorkflow: record.detailWorkflow ? { ...record.detailWorkflow } : record.detailWorkflow,
       designWorkflow: record.designWorkflow ? { ...record.designWorkflow } : record.designWorkflow,
+      tileLayoutWorkflow: record.tileLayoutWorkflow
+        ? { ...record.tileLayoutWorkflow }
+        : record.tileLayoutWorkflow,
+      floorDeckLayoutWorkflow: record.floorDeckLayoutWorkflow
+        ? { ...record.floorDeckLayoutWorkflow }
+        : record.floorDeckLayoutWorkflow,
     }
   }
 
@@ -360,10 +427,12 @@ export class ProjectForm {
         item.natures.some((nature) =>
           ProjectForm.getNatureLabel(nature).toLowerCase().includes(normalizedKeyword),
         ) ||
-        item.contactFormIds?.some(
-          (id) =>
-            id.toLowerCase().includes(normalizedKeyword) ||
-            ContactForm.formatDisplayId(id, ProjectForm.getDisplayProjectNo(item)).toLowerCase().includes(normalizedKeyword),
+        ProjectForm.getContactFormNos(item).some(
+          (no) =>
+            no.toLowerCase().includes(normalizedKeyword) ||
+            ContactForm.formatDisplayId(no, ProjectForm.getDisplayProjectNo(item))
+              .toLowerCase()
+              .includes(normalizedKeyword),
         )
       const matchStatus = !status || item.status === status
       return matchKeyword && matchStatus
@@ -432,15 +501,42 @@ export class ProjectForm {
       | 'natures'
       | 'designCompleted'
       | 'detailCompleted'
+      | 'tileLayoutCompleted'
+      | 'floorDeckLayoutCompleted'
       | 'assignedPersonnel'
       | 'designWorkPath'
       | 'detailWorkPath'
+      | 'designWorkflow'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
     nature: ProjectNatureCode,
   ): NatureProgressPhase | null {
     if (!ProjectForm.isTrackableNature(nature)) return null
     if (!ProjectForm.isNatureApplicable(record, nature)) return null
+    if (nature === ProjectForm.NATURE.DESIGN && record.designWorkflow) {
+      const status = (record.designWorkflow.designStatus || 'not_started') as DesignPhaseStatus
+      if (status === 'completed' || status === 'in_progress' || status === 'not_started') {
+        return status
+      }
+    }
+    if (nature === ProjectForm.NATURE.TILE_LAYOUT && record.tileLayoutWorkflow) {
+      const status = (record.tileLayoutWorkflow.tileLayoutStatus ||
+        'not_started') as TileLayoutPhaseStatus
+      if (status === 'completed' || status === 'in_progress' || status === 'not_started') {
+        return status
+      }
+    }
+    if (nature === ProjectForm.NATURE.FLOOR_DECK_LAYOUT && record.floorDeckLayoutWorkflow) {
+      const status = (record.floorDeckLayoutWorkflow.floorDeckLayoutStatus ||
+        'not_started') as FloorDeckLayoutPhaseStatus
+      if (status === 'completed' || status === 'in_progress' || status === 'not_started') {
+        return status
+      }
+    }
     if (ProjectForm.isNatureCompleted(record, nature)) return 'completed'
+    // 设计进度有流程表后不再用人员/路径推断；无流程行时仅按完成标记回退
+    if (nature === ProjectForm.NATURE.DESIGN) return 'not_started'
     if (ProjectForm.isNatureStarted(record, nature)) return 'in_progress'
     return 'not_started'
   }
@@ -451,9 +547,14 @@ export class ProjectForm {
       | 'natures'
       | 'designCompleted'
       | 'detailCompleted'
+      | 'tileLayoutCompleted'
+      | 'floorDeckLayoutCompleted'
       | 'assignedPersonnel'
       | 'designWorkPath'
       | 'detailWorkPath'
+      | 'designWorkflow'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
     nature: ProjectNatureCode,
   ) {
@@ -487,6 +588,9 @@ export class ProjectForm {
       | 'designWorkPath'
       | 'detailWorkPath'
       | 'detailWorkflow'
+      | 'designWorkflow'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
   ): Array<{ label: string; type: 'primary' | 'success' | 'warning' | 'danger' | 'info' }> {
     const processMeta = ProjectForm.STATUS_MAP[record.status]
@@ -572,6 +676,8 @@ export class ProjectForm {
       status: ProjectForm.STATUS.ACTIVE,
       designCompleted: false,
       detailCompleted: false,
+      tileLayoutCompleted: false,
+      floorDeckLayoutCompleted: false,
       drawingIssueEnabled: false,
       drawingIssueYearMonth: '',
       natures: [],
@@ -586,6 +692,7 @@ export class ProjectForm {
       localWorkPath: '',
       structureType: '',
       estimatedWeightTons: null,
+      remark: '',
     }
   }
 
@@ -597,6 +704,8 @@ export class ProjectForm {
       status: record.status,
       designCompleted: record.designCompleted,
       detailCompleted: record.detailCompleted,
+      tileLayoutCompleted: Boolean(record.tileLayoutCompleted),
+      floorDeckLayoutCompleted: Boolean(record.floorDeckLayoutCompleted),
       drawingIssueEnabled: Boolean(record.drawingIssueEnabled),
       drawingIssueYearMonth: record.drawingIssueYearMonth || '',
       natures: [...record.natures],
@@ -611,6 +720,7 @@ export class ProjectForm {
       localWorkPath: ProjectForm.resolvePrimaryLocalWorkPath(record),
       structureType: record.structureType || '',
       estimatedWeightTons: record.estimatedWeightTons ?? null,
+      remark: record.remark || '',
     }
   }
 
@@ -704,6 +814,8 @@ export class ProjectForm {
       localWorkPath: '',
       structureType: '',
       estimatedWeightTons: null,
+      remark: '',
+      remarkImages: [],
     }
   }
 
@@ -721,9 +833,19 @@ export class ProjectForm {
   static matchesFlowFilter(
     record: Pick<
       ProjectRecord,
-      'status' | 'natures' | 'designCompleted' | 'detailCompleted'
-      | 'tileLayoutCompleted' | 'floorDeckLayoutCompleted'
-      | 'assignedPersonnel' | 'designWorkPath' | 'detailWorkPath' | 'detailWorkflow'
+      | 'status'
+      | 'natures'
+      | 'designCompleted'
+      | 'detailCompleted'
+      | 'tileLayoutCompleted'
+      | 'floorDeckLayoutCompleted'
+      | 'assignedPersonnel'
+      | 'designWorkPath'
+      | 'detailWorkPath'
+      | 'detailWorkflow'
+      | 'designWorkflow'
+      | 'tileLayoutWorkflow'
+      | 'floorDeckLayoutWorkflow'
     >,
     filterValue: string,
   ): boolean {

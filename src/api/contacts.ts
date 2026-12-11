@@ -26,7 +26,9 @@ export interface ContactListResult {
 }
 
 export interface CreateContactPayload {
+  /** @deprecated 兼容旧字段；请优先传 formNo */
   id?: string
+  formNo?: string
   title: string
   receivedDate: string
   urgency?: string
@@ -39,7 +41,9 @@ export interface CreateContactPayload {
 }
 
 export interface UpdateContactPayload {
+  /** @deprecated 兼容旧字段；请优先传 formNo */
   id?: string
+  formNo?: string
   title?: string
   createdAt?: string
   receivedDate?: string
@@ -56,7 +60,9 @@ export interface UpdateContactPayload {
 }
 
 export interface CreateChildContactPayload {
+  /** @deprecated 兼容旧字段；请优先传 formNo */
   id?: string
+  formNo?: string
   title: string
   receivedDate: string
   urgency?: string

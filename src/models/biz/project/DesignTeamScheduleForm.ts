@@ -46,6 +46,14 @@ export class DesignTeamScheduleForm {
     return record.designCompleted
   }
 
+  /** 成员排班「已完成」：设计进度完成，或项目流程状态已是已完成 */
+  static isCompletedForMemberSchedule(record: ProjectRecord) {
+    return (
+      DesignTeamScheduleForm.isDesignCompleted(record) ||
+      record.status === ProjectForm.STATUS.DONE
+    )
+  }
+
   static isUnassigned(record: ProjectRecord) {
     return record.assignedPersonnel.length === 0
   }
@@ -177,6 +185,100 @@ export class DesignTeamScheduleForm {
       .sort((a, b) => a.projectNo.localeCompare(b.projectNo, 'zh-CN'))
   }
 
+  /** 成员详情：未完成设计任务，按计划开始倒序 */
+  static getMemberDetailActiveProjects(
+    projects: ProjectRecord[],
+    personnelId: string,
+  ) {
+    return DesignTeamScheduleForm.sortByPlannedStartDesc(
+      DesignTeamScheduleForm.getMemberActiveDesignProjects(projects, personnelId),
+    )
+  }
+
+  static normalizeCompletionDate(value: string | null | undefined) {
+    const text = (value || '').trim()
+    if (!text) return ''
+    if (/^\d{4}-\d{2}$/.test(text)) return `${text}-01`
+    return text.slice(0, 10)
+  }
+
+  /**
+   * 完成日优先 designCompletedAt；
+   * 缺失时回退 actualEndDate，再回退 plannedStartDate。
+   */
+  static getDesignCompletionDate(record: ProjectRecord) {
+    return (
+      DesignTeamScheduleForm.normalizeCompletionDate(
+        record.designWorkflow?.designCompletedAt,
+      ) ||
+      DesignTeamScheduleForm.normalizeCompletionDate(record.actualEndDate) ||
+      DesignTeamScheduleForm.normalizeCompletionDate(record.plannedStartDate)
+    )
+  }
+
+  static getRecentCompletedSinceDate(months = 6, now = new Date()) {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    date.setMonth(date.getMonth() - months)
+    const year = date.getFullYear()
+    const month = String(date.getMonth() + 1).padStart(2, '0')
+    const day = String(date.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+
+  static isRecentDesignCompleted(
+    record: ProjectRecord,
+    sinceDate = DesignTeamScheduleForm.getRecentCompletedSinceDate(),
+  ) {
+    if (!DesignTeamScheduleForm.isCompletedForMemberSchedule(record)) return false
+    const completionDate = DesignTeamScheduleForm.getDesignCompletionDate(record)
+    if (!completionDate) return false
+    return completionDate >= sinceDate
+  }
+
+  /** 成员详情：近 N 个月已完成设计任务 */
+  static getMemberDetailRecentCompletedProjects(
+    projects: ProjectRecord[],
+    personnelId: string,
+    months = 6,
+  ) {
+    const sinceDate = DesignTeamScheduleForm.getRecentCompletedSinceDate(months)
+    return DesignTeamScheduleForm.sortByPlannedStartDesc(
+      projects.filter(
+        (item) =>
+          DesignTeamScheduleForm.isDesignProject(item) &&
+          DesignTeamScheduleForm.isAssignedTo(item, personnelId) &&
+          DesignTeamScheduleForm.isRecentDesignCompleted(item, sinceDate),
+      ),
+    )
+  }
+
+  static sortByPlannedStartDesc(projects: ProjectRecord[]) {
+    return [...projects].sort((a, b) => {
+      const dateA = (a.plannedStartDate || '').trim()
+      const dateB = (b.plannedStartDate || '').trim()
+      if (dateA && dateB && dateA !== dateB) return dateB.localeCompare(dateA)
+      if (dateA && !dateB) return -1
+      if (!dateA && dateB) return 1
+      return a.projectNo.localeCompare(b.projectNo, 'zh-CN')
+    })
+  }
+
+  static mergeMemberDetailProjects(
+    activeProjects: ProjectRecord[],
+    completedProjects: ProjectRecord[],
+    includeCompleted: boolean,
+  ) {
+    if (!includeCompleted) {
+      return DesignTeamScheduleForm.sortByPlannedStartDesc(activeProjects)
+    }
+    const byNo = new Map<string, ProjectRecord>()
+    for (const item of activeProjects) byNo.set(item.projectNo, item)
+    for (const item of completedProjects) {
+      if (!byNo.has(item.projectNo)) byNo.set(item.projectNo, item)
+    }
+    return DesignTeamScheduleForm.sortByPlannedStartDesc([...byNo.values()])
+  }
+
   static buildMemberWorkloads(
     members: PersonnelRecord[],
     projects: ProjectRecord[],
@@ -197,16 +299,22 @@ export class DesignTeamScheduleForm {
     return record.assignedPersonnel.map((person) => person.name).join('、')
   }
 
+  /**
+   * 拖放到目标人员后的分配结果。
+   * - 默认：转派（从 source 移除并加入 target）
+   * - append=true（按住 Ctrl）：将 target 追加到分配人员，不移除 source
+   */
   static buildAssignmentAfterDrop(
     project: ProjectRecord,
     targetPersonnelId: string,
     sourcePersonnelId?: string,
+    append = false,
   ) {
     if (sourcePersonnelId === targetPersonnelId) return null
 
     let nextIds = [...project.assignedPersonnelIds]
 
-    if (sourcePersonnelId) {
+    if (sourcePersonnelId && !append) {
       nextIds = nextIds.filter((id) => id !== sourcePersonnelId)
     }
 

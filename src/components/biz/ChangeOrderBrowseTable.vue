@@ -79,6 +79,11 @@ function handlePrimaryPdfDrop(event: DragEvent, row: ChangeOrderRecord) {
     </el-table-column>
     <el-table-column prop="receivedDate" label="收单日期" width="110" align="center" header-align="center" class-name="date-column" />
     <el-table-column prop="title" label="变更主题" min-width="160" show-overflow-tooltip />
+    <el-table-column prop="handler" label="经办人" width="100" show-overflow-tooltip>
+      <template #default="{ row }">
+        <span>{{ row.handler || '-' }}</span>
+      </template>
+    </el-table-column>
     <el-table-column label="项目号" width="160" class-name="tag-column project-no-column">
       <template #default="{ row }">
         <el-tooltip v-if="row.projectNos?.length" placement="top" :show-after="200" :enterable="true">

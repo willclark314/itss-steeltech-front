@@ -31,7 +31,10 @@ export interface ProjectLink {
 }
 
 export interface ContactRecord {
+  /** 内部主键，API 路径与缓存 key 使用；不随改号变化 */
   id: string
+  /** 业务联系单编号（可改）；加工单为「加工单-{项目号}」 */
+  formNo?: string
   title: string
   projectNos: string[]
   projectLinks?: ProjectLink[]
@@ -41,6 +44,8 @@ export interface ContactRecord {
   urgency: string
   content: string
   parentId?: string
+  /** 被追加主单的业务编号（列表/详情悬停展示） */
+  parentFormNo?: string
   rootId?: string
   relationType?: ContactRelationType
   sortOrder?: number
@@ -167,16 +172,25 @@ export class ContactForm {
     }
   }
 
-  static formatDisplayId(id: string, projectNo?: string): string {
-    if (ContactForm.isProcessingFormId(id)) {
+  /** 业务联系单编号（可改）；兼容尚未回填 formNo 的旧响应 */
+  static getFormNo(record: Pick<ContactRecord, 'id' | 'formNo'>): string {
+    return (record.formNo || record.id || '').trim()
+  }
+
+  static formatDisplayId(formNoOrId: string, projectNo?: string): string {
+    if (ContactForm.isProcessingFormId(formNoOrId)) {
       const normalizedProjectNo = ContactForm.parseBaseProjectNo(projectNo || '')
       return normalizedProjectNo ? `加工单(${normalizedProjectNo})` : '加工单'
     }
-    return id
+    return formNoOrId
+  }
+
+  static formatDisplayRecord(record: Pick<ContactRecord, 'id' | 'formNo' | 'projectNos'>): string {
+    return ContactForm.formatDisplayId(ContactForm.getFormNo(record), record.projectNos?.[0])
   }
 
   static formatOptionLabel(record: ContactRecord): string {
-    const displayId = ContactForm.formatDisplayId(record.id, record.projectNos?.[0])
+    const displayId = ContactForm.formatDisplayRecord(record)
     return `${displayId} · ${record.title}`
   }
 
@@ -379,9 +393,10 @@ export class ContactForm {
   }
 
   static createFormFromRecord(record: ContactRecord): ContactFormData {
+    const formNo = ContactForm.getFormNo(record)
     return {
-      id: ContactForm.isProcessingFormId(record.id) ? ContactForm.JIAGONGDAN_DEFAULT_ID : record.id,
-      contactType: ContactForm.isProcessingFormId(record.id) ? 'processing' : 'contact',
+      id: ContactForm.isProcessingFormId(formNo) ? ContactForm.JIAGONGDAN_DEFAULT_ID : formNo,
+      contactType: ContactForm.isProcessingFormId(formNo) ? 'processing' : 'contact',
       title: record.title,
       projectNos: [...(record.projectNos || [])],
       tagIds: (record.tags || []).map((item) => item.id),
@@ -481,10 +496,12 @@ export class ContactForm {
     const normalizedKeyword = keyword.trim().toLowerCase()
 
     return records.filter((item) => {
-      const displayId = ContactForm.formatDisplayId(item.id, item.projectNos?.[0])
+      const formNo = ContactForm.getFormNo(item)
+      const displayId = ContactForm.formatDisplayRecord(item)
       return (
         !normalizedKeyword ||
         item.id.toLowerCase().includes(normalizedKeyword) ||
+        formNo.toLowerCase().includes(normalizedKeyword) ||
         displayId.toLowerCase().includes(normalizedKeyword) ||
         item.title.toLowerCase().includes(normalizedKeyword) ||
         item.projectNos?.some((no) => {
@@ -654,10 +671,12 @@ export class ContactForm {
     const normalizedKeyword = keyword.trim().toLowerCase()
     if (!normalizedKeyword) return true
 
-    const displayId = ContactForm.formatDisplayId(record.id, record.projectNos?.[0])
+    const formNo = ContactForm.getFormNo(record)
+    const displayId = ContactForm.formatDisplayRecord(record)
 
     return (
       record.id.toLowerCase().includes(normalizedKeyword) ||
+      formNo.toLowerCase().includes(normalizedKeyword) ||
       displayId.toLowerCase().includes(normalizedKeyword) ||
       record.title.toLowerCase().includes(normalizedKeyword) ||
       record.projectNos?.some((no) => {

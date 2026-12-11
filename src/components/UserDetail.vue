@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Hide, View } from '@element-plus/icons-vue'
 import { changePassword, fetchCurrentUser } from '@/api/auth'
@@ -7,6 +7,8 @@ import PersonnelProfileReadonly from '@/components/personnel/PersonnelProfileRea
 import { getDevUserProfile } from '@/models/auth'
 import type { UserPersonnelProfile } from '@/models/auth'
 import { getToken, getUser, getUsername, setUser, type User } from '@/utils/auth'
+
+const MOBILE_BREAKPOINT = 768
 
 interface UserDetailInfo extends User {
   password: string
@@ -25,6 +27,7 @@ const loadingProfile = ref(false)
 const showPassword = ref(false)
 const showPasswordForm = ref(false)
 const changingPassword = ref(false)
+const isMobileLayout = ref(false)
 const userInfo = ref<UserDetailInfo | null>(null)
 const passwordFormRef = ref<FormInstance>()
 const passwordForm = reactive<PasswordForm>({
@@ -32,6 +35,14 @@ const passwordForm = reactive<PasswordForm>({
   newPassword: '',
   confirmPassword: '',
 })
+const passwordFormLabelPosition = computed(() =>
+  isMobileLayout.value ? 'top' : 'right',
+)
+const profileLabelWidth = computed(() => (isMobileLayout.value ? '72px' : '96px'))
+
+function syncMobileLayout() {
+  isMobileLayout.value = window.innerWidth <= MOBILE_BREAKPOINT
+}
 
 const passwordRules: FormRules<PasswordForm> = {
   oldPassword: [{ required: true, message: '请输入当前密码', trigger: 'blur' }],
@@ -172,6 +183,15 @@ async function handleChangePassword() {
   }
 }
 
+onMounted(() => {
+  syncMobileLayout()
+  window.addEventListener('resize', syncMobileLayout)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncMobileLayout)
+})
+
 defineExpose({ open })
 </script>
 
@@ -180,11 +200,13 @@ defineExpose({ open })
     v-model="visible"
     title="用户信息"
     class="user-detail-dialog"
+    :class="{ 'is-mobile': isMobileLayout }"
+    :fullscreen="isMobileLayout"
     destroy-on-close
     align-center
     @closed="handleDialogClosed"
   >
-    <div class="user-detail-layout">
+    <div class="user-detail-layout" :class="{ 'is-mobile': isMobileLayout }">
       <section class="user-detail-column user-detail-column--account">
         <header class="column-header">
           <h3 class="column-title">账号信息</h3>
@@ -192,7 +214,12 @@ defineExpose({ open })
         </header>
 
         <div class="column-body">
-          <el-descriptions :column="1" border label-width="88px" class="user-detail">
+          <el-descriptions
+            :column="1"
+            border
+            :label-width="isMobileLayout ? '72px' : '88px'"
+            class="user-detail"
+          >
             <el-descriptions-item :label="accountLabel">
               {{ accountValue }}
             </el-descriptions-item>
@@ -227,8 +254,9 @@ defineExpose({ open })
               ref="passwordFormRef"
               :model="passwordForm"
               :rules="passwordRules"
-              label-width="88px"
+              :label-width="isMobileLayout ? 'auto' : '88px'"
               class="password-form"
+              :label-position="passwordFormLabelPosition"
               @submit.prevent
             >
               <el-form-item label="当前密码" prop="oldPassword">
@@ -256,7 +284,12 @@ defineExpose({ open })
                 />
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" :loading="changingPassword" @click="handleChangePassword">
+                <el-button
+                  type="primary"
+                  :loading="changingPassword"
+                  class="password-save-btn"
+                  @click="handleChangePassword"
+                >
                   保存新密码
                 </el-button>
               </el-form-item>
@@ -275,13 +308,13 @@ defineExpose({ open })
           <PersonnelProfileReadonly
             v-if="profile"
             :record="profile"
-            label-width="96px"
+            :label-width="profileLabelWidth"
           />
           <el-descriptions
             v-else-if="displayName"
             :column="1"
             border
-            label-width="96px"
+            :label-width="profileLabelWidth"
             class="user-detail user-detail--fallback"
           >
             <el-descriptions-item label="姓名">
@@ -418,6 +451,10 @@ defineExpose({ open })
   margin-top: 12px;
 }
 
+.password-save-btn {
+  min-width: 112px;
+}
+
 @media (max-width: 860px) {
   .user-detail-layout {
     grid-template-columns: 1fr;
@@ -439,6 +476,48 @@ defineExpose({ open })
   .profile-scroll {
     max-height: none;
     overflow: visible;
+  }
+}
+
+@media (max-width: 768px) {
+  .user-detail-layout.is-mobile {
+    gap: 20px;
+    padding-bottom: 12px;
+  }
+
+  .column-header {
+    margin-bottom: 10px;
+  }
+
+  .column-title {
+    font-size: 16px;
+  }
+
+  .user-detail-column--account {
+    padding-bottom: 18px;
+  }
+
+  .password-section {
+    margin-top: 14px;
+    padding-top: 14px;
+  }
+
+  .password-form :deep(.el-form-item) {
+    margin-bottom: 14px;
+  }
+
+  .password-form :deep(.el-form-item__label) {
+    padding-bottom: 4px;
+    line-height: 1.4;
+  }
+
+  .password-save-btn {
+    width: 100%;
+  }
+
+  .password-toggle {
+    width: 32px;
+    height: 32px;
   }
 }
 </style>
@@ -476,12 +555,36 @@ defineExpose({ open })
 }
 
 @media (max-width: 860px) {
-  .user-detail-dialog.el-dialog {
+  .user-detail-dialog.el-dialog:not(.is-mobile) {
     height: min(92vh, calc(var(--user-detail-width) * 9 / 16));
   }
 
   .user-detail-dialog .el-dialog__body {
     overflow: auto;
+  }
+}
+
+@media (max-width: 768px) {
+  .user-detail-dialog.is-mobile.el-dialog {
+    width: 100% !important;
+    height: 100%;
+    margin: 0 !important;
+    border-radius: 0;
+  }
+
+  .user-detail-dialog.is-mobile .el-dialog__header {
+    padding: 14px 16px 8px;
+  }
+
+  .user-detail-dialog.is-mobile .el-dialog__body {
+    padding: 4px 14px 16px;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .user-detail-dialog.is-mobile .el-dialog__headerbtn {
+    width: 36px;
+    height: 36px;
   }
 }
 </style>

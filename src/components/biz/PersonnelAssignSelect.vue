@@ -14,6 +14,8 @@ const props = withDefaults(
     showTeamFilter?: boolean
     teamFilter?: string
     allowUnassigned?: boolean
+    /** 嵌套在 popover 内时设为 false，避免下拉挂到 body 后误关外层弹层 */
+    teleported?: boolean
   }>(),
   {
     extraAssignees: () => [],
@@ -23,6 +25,7 @@ const props = withDefaults(
     showTeamFilter: true,
     teamFilter: undefined,
     allowUnassigned: true,
+    teleported: true,
   },
 )
 
@@ -89,12 +92,16 @@ function handleSelectChange(next: string[]) {
 </script>
 
 <template>
-  <div class="personnel-assign-select">
+  <div
+    class="personnel-assign-select"
+    :class="{ 'personnel-assign-select--with-team': showInternalTeamFilter }"
+  >
     <el-select
       v-if="showInternalTeamFilter"
       v-model="internalTeamFilter"
-      placeholder="班组"
+      placeholder="按班组筛选"
       clearable
+      :teleported="teleported"
       class="personnel-assign-select__team"
     >
       <el-option
@@ -111,6 +118,7 @@ function handleSelectChange(next: string[]) {
       :collapse-tags="collapseTags"
       :collapse-tags-tooltip="collapseTagsTooltip"
       :placeholder="placeholder"
+      :teleported="teleported"
       class="personnel-assign-select__main"
       @update:model-value="handleSelectChange"
     >
@@ -132,13 +140,24 @@ function handleSelectChange(next: string[]) {
 <style scoped>
 .personnel-assign-select {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: flex-start;
   gap: 8px;
   width: 100%;
 }
 
-.personnel-assign-select__team,
+.personnel-assign-select__team {
+  flex: 0 0 140px;
+  width: 140px;
+}
+
 .personnel-assign-select__main {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.personnel-assign-select:not(.personnel-assign-select--with-team) .personnel-assign-select__main {
   width: 100%;
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '@/styles/biz-page-card.css'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { Download, Plus, Upload, View } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -14,18 +14,28 @@ import {
   importSettlementPricingExcel,
   importSettlementRecordsExcel,
 } from '@/api/settlement'
-import SettlementPendingTable from '@/components/biz/SettlementPendingTable.vue'
-import SettlementPricingDialog from '@/components/biz/SettlementPricingDialog.vue'
-import SettlementRecordTable from '@/components/biz/SettlementRecordTable.vue'
 import {
   SettlementRecordForm,
   type SettlementCategory,
+  type SettlementPendingItem,
   type SettlementPendingRow,
   type SettlementPricingRecord,
+  type SettlementRecord,
   type SettlementRecordRow,
 } from '@/models/biz/settlement/SettlementRecordForm'
 import { getUser, isAdminUser } from '@/utils/auth'
 import { canEditPage } from '@/utils/permission'
+
+/** 表格与弹窗按需加载，减轻结算页首屏体积 */
+const SettlementPendingTable = defineAsyncComponent(
+  () => import('@/components/biz/SettlementPendingTable.vue'),
+)
+const SettlementPricingDialog = defineAsyncComponent(
+  () => import('@/components/biz/SettlementPricingDialog.vue'),
+)
+const SettlementRecordTable = defineAsyncComponent(
+  () => import('@/components/biz/SettlementRecordTable.vue'),
+)
 
 const activeCategory = ref<SettlementCategory>(SettlementRecordForm.CATEGORY_DETAIL)
 const currentYear = ref(SettlementRecordForm.getCurrentYear())
@@ -80,12 +90,21 @@ async function loadPricing() {
   }
 }
 
+function enrichPending(records: SettlementPendingItem[]) {
+  const pricingMap = SettlementRecordForm.buildPricingMap(currentPricingOptions.value)
+  pendingRows.value = SettlementRecordForm.enrichPendingRows(records, pricingMap)
+}
+
+function enrichRecords(records: SettlementRecord[]) {
+  const pricingMap = SettlementRecordForm.buildPricingMap(currentPricingOptions.value)
+  settlementRows.value = SettlementRecordForm.enrichRows(records, pricingMap)
+}
+
 async function loadPending() {
   pendingLoading.value = true
   try {
     const records = await fetchSettlementPendingList(activeCategory.value)
-    const pricingMap = SettlementRecordForm.buildPricingMap(currentPricingOptions.value)
-    pendingRows.value = SettlementRecordForm.enrichPendingRows(records, pricingMap)
+    enrichPending(records)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '加载未结算项目失败')
   } finally {
@@ -101,8 +120,7 @@ async function loadRecords() {
       month: currentMonth.value,
       category: activeCategory.value,
     })
-    const pricingMap = SettlementRecordForm.buildPricingMap(currentPricingOptions.value)
-    settlementRows.value = SettlementRecordForm.enrichRows(records, pricingMap)
+    enrichRecords(records)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '加载结算记录失败')
   } finally {
@@ -291,8 +309,30 @@ watch([currentYear, currentMonth, activeCategory], () => {
 })
 
 onMounted(async () => {
-  await loadPricing()
-  await Promise.all([loadRecords(), loadPending()])
+  loading.value = true
+  pendingLoading.value = true
+  pricingLoading.value = true
+  try {
+    const [detail, design, records, pending] = await Promise.all([
+      fetchSettlementPricingList('detail'),
+      fetchSettlementPricingList('design'),
+      fetchSettlementRecordList({
+        year: currentYear.value,
+        month: currentMonth.value,
+        category: activeCategory.value,
+      }),
+      fetchSettlementPendingList(activeCategory.value),
+    ])
+    pricingByCategory.value = { detail, design }
+    enrichRecords(records)
+    enrichPending(pending)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '加载结算数据失败')
+  } finally {
+    loading.value = false
+    pendingLoading.value = false
+    pricingLoading.value = false
+  }
 })
 </script>
 
@@ -397,6 +437,7 @@ onMounted(async () => {
     </el-card>
 
     <SettlementPricingDialog
+      v-if="pricingVisible"
       v-model:visible="pricingVisible"
       :category="activeCategory"
       :pricing-list="currentPricingOptions"

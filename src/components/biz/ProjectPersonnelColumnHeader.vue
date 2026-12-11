@@ -1,20 +1,30 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { usePersonnelCache } from '@/composables/usePersonnelCache'
 import { PersonnelForm } from '@/models/personnel'
 import { ProjectForm } from '@/models/biz/project'
 import type { PersonnelRecord } from '@/models/personnel'
 
 const props = defineProps<{
-  personnelOptions: PersonnelRecord[]
+  /** 可选：父级已加载的人员列表；未传时打开筛选再按需加载 */
+  personnelOptions?: PersonnelRecord[]
 }>()
 
 const assignedPersonnelId = defineModel<string>('assignedPersonnelId', { default: '' })
 
+const { personnelOptions: cachedPersonnelOptions, loadActivePersonnel } = usePersonnelCache()
+
 const popoverVisible = ref(false)
 const keyword = ref('')
+const loadingOptions = ref(false)
+const panelReady = ref(false)
+
+const resolvedOptions = computed(() =>
+  props.personnelOptions?.length ? props.personnelOptions : cachedPersonnelOptions.value,
+)
 
 const selectOptions = computed(() =>
-  PersonnelForm.buildAssignSelectOptions(props.personnelOptions),
+  PersonnelForm.buildAssignSelectOptions(resolvedOptions.value),
 )
 
 const showUnassignedOption = computed(() => {
@@ -38,9 +48,16 @@ const activePersonLabel = computed(() => {
   return person ? person.name : ''
 })
 
-watch(popoverVisible, (visible) => {
-  if (visible) {
-    keyword.value = ''
+watch(popoverVisible, async (visible) => {
+  if (!visible) return
+  panelReady.value = true
+  keyword.value = ''
+  if (props.personnelOptions?.length || cachedPersonnelOptions.value.length) return
+  loadingOptions.value = true
+  try {
+    await loadActivePersonnel()
+  } finally {
+    loadingOptions.value = false
   }
 })
 
@@ -75,7 +92,7 @@ function handleClear() {
       </button>
     </template>
 
-    <div class="personnel-filter-panel" @click.stop>
+    <div v-if="panelReady" class="personnel-filter-panel" @click.stop>
       <el-input
         v-model="keyword"
         placeholder="搜索姓名 / 班组"
@@ -83,7 +100,7 @@ function handleClear() {
         size="small"
       />
 
-      <div class="personnel-filter-list">
+      <div v-loading="loadingOptions" class="personnel-filter-list">
         <button
           type="button"
           class="personnel-filter-item"
@@ -112,7 +129,7 @@ function handleClear() {
           {{ PersonnelForm.formatSelectLabel(person) }}
         </button>
         <div
-          v-if="!filteredOptions.length && !showUnassignedOption"
+          v-if="!loadingOptions && !filteredOptions.length && !showUnassignedOption"
           class="personnel-filter-empty"
         >
           无匹配人员
